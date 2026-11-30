@@ -7,10 +7,12 @@ plugs. It replaces the "Carga Inteligente" YAML blueprint.
 
 | Path | What |
 |---|---|
-| `src/Charging.Core` | Pure state machine (`ChargingEngine`). No Home Assistant dependency, fully unit-tested. |
-| `src/HaCompanion` | NetDaemon host. `apps/Charging` reads HA, runs the engine, switches plugs, writes status. |
-| `src/HaCompanion/apps/Charging/ChargingConfig.yaml` | **All** entity ids and options. No entity id is hard-coded. |
-| `tests/Charging.Core.Tests` | xUnit scenarios, one per behaviour and one per bug of the old blueprint. |
+| `repository.yaml` | Makes this repo a Home Assistant add-on repository. |
+| `ha_companion/` | The add-on: `config.yaml`, `Dockerfile`, `run.sh`, and the C# solution. |
+| `ha_companion/src/Charging.Core` | Pure state machine (`ChargingEngine`). No Home Assistant dependency, fully unit-tested. |
+| `ha_companion/src/HaCompanion` | NetDaemon host. `apps/Charging` reads HA, runs the engine, switches plugs, writes status. |
+| `ha_companion/src/HaCompanion/apps/Charging/ChargingConfig.yaml` | **All** entity ids and options. No entity id is hard-coded. |
+| `ha_companion/tests/Charging.Core.Tests` | xUnit scenarios, one per behaviour and one per bug of the old blueprint. |
 
 ## How the engine behaves
 
@@ -45,34 +47,58 @@ Each plug follows its `input_select.modo_enchufe_*`:
 | Hourly re-arm with the battery still near the limit | `Full_plug_is_not_rearmed_on_a_timer_only_after_hysteresis` |
 | Departure mode could not charge some devices to 100 % | `Leaving_home_rearms_a_full_device_and_charges_it_to_100` |
 
-## Build and test
+## Install (Home Assistant add-on)
+
+The add-on is built **on top of the official NetDaemon V6 add-on image**. It reuses NetDaemon's runtime,
+start-up and logging and adds these apps. Home Assistant builds it on your machine from this repository;
+the first install takes a few minutes.
+
+1. Revoke any long-lived token you don't need (Profile → Security). This add-on does not use one:
+   Home Assistant hands it a supervisor token automatically.
+2. Create the kill switch: Settings → Devices & services → Helpers → Create helper → Toggle, named
+   `Carga NetDaemon Activa` (`input_boolean.carga_netdaemon_activa`), label `claude`. Leave it **off**.
+3. Settings → Add-ons → Add-on store → ⋮ → Repositories → add
+   `https://github.com/Alecs1710/ha-netdaemon-companion` (while this is on a branch, add
+   `#claude/charging-engine` at the end).
+4. Install **HA Companion** and start it. On the Configuration tab, **Dry run** is on by default. In the Log
+   tab you should see `Charging app started: 5 plugs, 4 devices, DRY-RUN`.
+5. Turn `Carga NetDaemon Activa` on. The log shows `[DRY-RUN] ... would ...` lines next to what the old
+   automations really do. Compare for a few days.
+6. Disable the old automations, otherwise both will fight over the plugs:
+   `automation.carga_inteligente_{mesa,portatil,tablet,cama,maria}`,
+   `automation.carga_apagado_por_limite_de_bateria_80_o_100`, `automation.carga_apagado_en_reposo_1_8w`.
+   Keep `automation.carga_reset_modo_salida_al_salir_de_casa`: it only resets the departure flags.
+7. Turn **Dry run** off on the Configuration tab and restart the add-on. The log says `Dry run is OFF`.
+
+To stop the engine at any time, turn `Carga NetDaemon Activa` off (plugs are left as they are), or stop
+the add-on. Then re-enable the old automations.
+
+### Changing entities or options without a new release
+
+Copy `ha_companion/src/HaCompanion/apps/Charging/ChargingConfig.yaml` to the add-on's own folder, i.e.
+the `addon_configs/<id>_ha_companion/` share in Samba, and edit it there. The add-on uses that file
+instead of the built-in one on every start. The **Dry run** toggle always overrides `dryRun:` in it.
+
+### Updates
+
+Your app is compiled together with the NetDaemon libraries, so a NetDaemon update means rebuilding
+this add-on. You don't get it by updating the official NetDaemon add-on. Dependabot (`.github/dependabot.yml`)
+opens a pull request when NetDaemon releases a new version. Merge it, keep the `FROM` tag in
+`ha_companion/Dockerfile` equal to the `NetDaemon.*` package versions, and bump `version` in
+`ha_companion/config.yaml`. Home Assistant then shows **Update** for the add-on.
+
+## Build and test locally
 
 Requires the .NET 10 SDK.
 
 ```bash
-dotnet test
-dotnet publish src/HaCompanion -c Release -o publish
+dotnet test ha_companion/ha-netdaemon-companion.slnx
+dotnet publish ha_companion/src/HaCompanion -c Release -o publish
 ```
 
-## Rollout (safe order)
-
-1. In HA, create `input_boolean.carga_netdaemon_activa` (label it `claude`) and leave it **off**.
-2. Deploy with `dryRun: true` (the default). Install the NetDaemon add-on and copy the contents of
-   `publish/` to the folder it loads apps from (see the add-on's configuration). The add-on supplies the
-   HA connection, so no token goes in this repo.
-3. Turn `carga_netdaemon_activa` **on**. In dry-run, the add-on log shows `[DRY-RUN] ... would ...` lines
-   next to what the old automations really do. Compare them for a few days.
-4. When you are happy, **disable** the old automations, otherwise both will fight over the plugs:
-   `automation.carga_inteligente_{mesa,portatil,tablet,cama,maria}`,
-   `automation.carga_apagado_por_limite_de_bateria_80_o_100`, `automation.carga_apagado_en_reposo_1_8w`.
-   Keep `automation.carga_reset_modo_salida_al_salir_de_casa`: it only resets the departure flags.
-5. Set `dryRun: false` and redeploy. To stop the engine at any time, turn `carga_netdaemon_activa`
-   off: plugs are left as they are.
-
-## Local development
-
-Put your connection details in `src/HaCompanion/appsettings.Development.json` (git-ignored), or use
-environment variables (`HomeAssistant__Host`, `HomeAssistant__Token`, ...). **Never commit a token.**
+For local runs against HA, put your connection details in
+`ha_companion/src/HaCompanion/appsettings.Development.json` (git-ignored), or use environment variables
+(`HomeAssistant__Host`, `HomeAssistant__Token`, ...). **Never commit a token.**
 
 ## Known limits
 
