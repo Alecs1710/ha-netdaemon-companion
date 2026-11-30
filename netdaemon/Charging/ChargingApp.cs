@@ -1,3 +1,4 @@
+#nullable enable
 using System.Reactive.Concurrency;
 using System.Reactive.Linq;
 using Charging.Core;
@@ -6,7 +7,7 @@ using NetDaemon.AppModel;
 using NetDaemon.HassModel;
 using NetDaemon.HassModel.Entities;
 
-namespace HaCompanion.Apps.Charging;
+namespace Charging;
 
 /// <summary>
 /// Smart-charging app. Reads plugs, devices and helpers from Home Assistant, runs them through the
@@ -27,6 +28,7 @@ public sealed class ChargingApp : IDisposable
     private readonly List<IDisposable> _subscriptions = [];
     private bool _wasEnabled;
     private bool _warnedMissingSwitch;
+    private bool? _lastDryRun;
 
     public ChargingApp(IHaContext ha, IScheduler scheduler, IAppConfig<ChargingConfig> config, ILogger<ChargingApp> log)
     {
@@ -50,7 +52,7 @@ public sealed class ChargingApp : IDisposable
             "Charging app started: {Plugs} plugs, {Devices} devices, {Mode}",
             _config.Plugs.Count,
             _config.Devices.Count,
-            _config.DryRun ? "DRY-RUN (nothing will be switched)" : "LIVE");
+            IsDryRun() ? "DRY-RUN (nothing will be switched)" : "LIVE");
 
         var watched = WatchedEntities().ToHashSet(StringComparer.Ordinal);
         _subscriptions.Add(_ha.StateAllChanges()
@@ -212,7 +214,7 @@ public sealed class ChargingApp : IDisposable
         var plug = _config.Plugs.First(p => p.Id == cmd.PlugId);
         var service = cmd.Kind == CommandKind.TurnOn ? "turn_on" : "turn_off";
 
-        if (_config.DryRun)
+        if (IsDryRun())
         {
             var text = $"{service}: {cmd.Reason}";
             var key = $"cmd:{plug.Id}";
@@ -249,7 +251,7 @@ public sealed class ChargingApp : IDisposable
             return;
         }
 
-        if (_config.DryRun)
+        if (IsDryRun())
         {
             if (ShouldLogDryRun($"status:{plug.Id}", text))
             {
@@ -260,6 +262,23 @@ public sealed class ChargingApp : IDisposable
         }
 
         _ha.CallService("input_text", "set_value", ServiceTarget.FromEntity(plug.Status), new { value = text });
+    }
+
+    /// <summary>
+    /// Dry run when forced in the YAML, or while the dry-run helper is anything but "off"
+    /// (a missing helper therefore means dry run).
+    /// </summary>
+    private bool IsDryRun()
+    {
+        var dry = _config.DryRun
+            || (!string.IsNullOrWhiteSpace(_config.DryRunEntity) && _ha.Entity(_config.DryRunEntity).State != "off");
+        if (dry != _lastDryRun)
+        {
+            _log.LogInformation("Charging engine is now {Mode}", dry ? "DRY-RUN (nothing will be switched)" : "LIVE");
+            _lastDryRun = dry;
+        }
+
+        return dry;
     }
 
     private bool ShouldLogDryRun(string key, string text)
@@ -284,6 +303,7 @@ public sealed class ChargingApp : IDisposable
         IEnumerable<string?> ids =
         [
             _config.EnabledEntity,
+            _config.DryRunEntity,
             _config.LeavingHomeEntity,
             .. _config.Plugs.SelectMany(p => new[] { p.Switch, p.Power, p.Mode }),
             .. _config.Devices.SelectMany(d => new[] { d.Battery, d.ChargingEntity, d.LimitEntity, d.LeavingFullEntity }),

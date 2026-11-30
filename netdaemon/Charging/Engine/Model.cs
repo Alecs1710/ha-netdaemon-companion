@@ -1,3 +1,4 @@
+#nullable enable
 namespace Charging.Core;
 
 /// <summary>How a plug is managed, mirrored from its <c>input_select.modo_enchufe_*</c>.</summary>

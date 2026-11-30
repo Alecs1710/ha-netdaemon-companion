@@ -1,13 +1,13 @@
 # Smart-charging engine configuration. Entity ids taken from the live HA instance on 2026-11-30.
 #
-# SAFE ROLLOUT
-#   dryRun: true      -> only logs what it would do. Run it next to the old YAML automations and compare.
-#   enabledEntity     -> kill switch. The engine does nothing until this input_boolean exists and is on.
-# Before setting dryRun: false, disable the old "Carga Inteligente: *" and "Carga: Apagado ..." automations,
+# Controlled from Home Assistant, no file edits needed:
+#   enabledEntity  -> engine on/off. Does nothing until this input_boolean exists and is on.
+#   dryRunEntity   -> dry run (only logs what it would do) unless this input_boolean exists and is off.
+# Before turning dry run off, disable the old "Carga Inteligente: *" and "Carga: Apagado ..." automations,
 # otherwise both will fight over the plugs.
-HaCompanion.Apps.Charging.ChargingConfig:
-  dryRun: true
+Charging.ChargingConfig:
   enabledEntity: input_boolean.carga_netdaemon_activa
+  dryRunEntity: input_boolean.carga_netdaemon_dry_run
   leavingHomeEntity: input_boolean.modo_salir_de_casa
   evaluateEverySeconds: 30
 

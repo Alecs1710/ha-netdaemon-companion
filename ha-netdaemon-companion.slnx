@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/dev/">
+    <Project Path="dev/Automations.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Charging.Tests/Charging.Tests.csproj" />
+  </Folder>
+</Solution>

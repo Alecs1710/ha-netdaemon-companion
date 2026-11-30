@@ -1,9 +1,0 @@
-<Solution>
-  <Folder Name="/src/">
-    <Project Path="src/Charging.Core/Charging.Core.csproj" />
-    <Project Path="src/HaCompanion/HaCompanion.csproj" />
-  </Folder>
-  <Folder Name="/tests/">
-    <Project Path="tests/Charging.Core.Tests/Charging.Core.Tests.csproj" />
-  </Folder>
-</Solution>

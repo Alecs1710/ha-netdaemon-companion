@@ -1,9 +1,0 @@
-configuration:
-  dry_run:
-    name: Dry run
-    description: >-
-      Only log what the charging engine would do; never switch a plug or write a status.
-      Turn off only after disabling the old "Carga" automations.
-  log_level:
-    name: Log level
-    description: How much detail appears in the Log tab.

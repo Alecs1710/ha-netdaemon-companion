@@ -1,10 +1,17 @@
-namespace HaCompanion.Apps.Charging;
+#nullable enable
+namespace Charging;
 
 /// <summary>Bound from <c>ChargingConfig.yaml</c>. Every entity id lives there, none in code.</summary>
 public sealed class ChargingConfig
 {
-    /// <summary>When true (the default) the app only logs what it would do. Nothing is switched or written.</summary>
-    public bool DryRun { get; set; } = true;
+    /// <summary>Forces dry run regardless of <see cref="DryRunEntity"/>: the app only logs what it would do.</summary>
+    public bool DryRun { get; set; }
+
+    /// <summary>
+    /// <c>input_boolean</c> that controls dry run from Home Assistant: dry run unless it is <c>off</c>.
+    /// A missing helper counts as dry run.
+    /// </summary>
+    public string? DryRunEntity { get; set; }
 
     /// <summary>
     /// Optional <c>input_boolean</c> kill switch. When set, the engine only acts while it is <c>on</c>;

@@ -1,0 +1,27 @@
+<!--
+  Local build of the NetDaemon source folder (../netdaemon), for editors and tests only.
+  It is NOT deployed: Home Assistant's NetDaemon add-on compiles ../netdaemon itself.
+  Keep the NetDaemon versions equal to the NetDaemon add-on version you run.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>Automations</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../netdaemon/**/*.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NetDaemon.AppModel" Version="26.43.1" />
+    <PackageReference Include="NetDaemon.HassModel" Version="26.43.1" />
+    <PackageReference Include="NetDaemon.Extensions.Scheduling" Version="26.43.1" />
+  </ItemGroup>
+
+</Project>

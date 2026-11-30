@@ -12,14 +12,6 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
+      # Unit tests, plus a compile of netdaemon/ the way the NetDaemon add-on's source mode does it.
       - name: Test
-        run: dotnet test ha_companion/ha-netdaemon-companion.slnx
-      - name: Publish (same as the add-on build)
-        run: dotnet publish ha_companion/src/HaCompanion/HaCompanion.csproj -c Release -o publish
-
-  addon-image:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build the add-on image (amd64)
-        run: docker build ha_companion
+        run: dotnet test ha-netdaemon-companion.slnx
