@@ -1,5 +1,5 @@
 # Build stage: compile the apps from the source in this folder.
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /build
 COPY src/ ./src/
 RUN dotnet publish src/HaCompanion/HaCompanion.csproj -c Release -o /app
