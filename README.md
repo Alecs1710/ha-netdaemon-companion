@@ -85,6 +85,38 @@ Known limits:
 - A device is attributed to a plug by timing.
 - There is no "Salir: cargar Legion al 100 %" helper yet.
 
+## Traces: what happened and why
+
+Every automation reports to the tracing layer in `netdaemon/Companion/Tracing/`:
+
+- **Decisions.** How the automation sees each part it controls, written only when it changes:
+  `Charging/maria: Apagado por reposo desde las 12:15; se enciende para comprobar a las 13:15`.
+- **Actions.** Every switch it flips, or would flip in dry run, with the reason and the values it saw:
+  battery, power, limit, mode.
+- **Errors and notes.** Configuration problems, failures, enable and disable.
+
+They go to two places:
+
+- **The NetDaemon log**, as `[trace] ...` lines.
+- **`/config/companion/`** (in HA backups):
+  - `traces/YYYY-MM-DD.jsonl`: one JSON record per line, kept 14 days.
+  - `manifest.json`: every automation with the entities it reads and writes, plus **conflicts**
+    (an entity written by more than one automation). Conflicts are also logged as warnings.
+
+A new automation joins by declaring what it touches and reporting runs:
+
+```csharp
+var trace = TraceHub.Default.For("MyAutomation", logger)
+    .Reads(["sensor.x"])
+    .Writes(["switch.y"]);
+
+var run = trace.Run(trigger: "sensor.x");
+run.Decision("y", "Waiting for sensor.x to drop below 3");
+run.Action("y", "switch.y", "switch.turn_off", "sensor.x below 3 for 5 min", dryRun: false, inputs);
+```
+
+These files are what the planned GUI add-on will read: the map, entity timelines and run views.
+
 ## Develop
 
 Requires the .NET 10 SDK.

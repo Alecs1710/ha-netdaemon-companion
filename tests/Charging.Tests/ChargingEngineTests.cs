@@ -310,3 +310,64 @@ public class ChargingEngineTests
     public void Mode_parsing_defaults_to_manual(string? state, PlugMode expected) =>
         Assert.Equal(expected, Readings.Mode(state));
 }
+
+public class ChargingExplanationTests
+{
+    private static readonly TimeSpan Min = TimeSpan.FromMinutes(1);
+
+    [Fact]
+    public void Idle_plug_explains_when_it_will_be_checked_again()
+    {
+        // The question that took an hour of logs before: "why is María's plug still off?"
+        var s = new Scenario().Plug("maria", on: true, power: 0);
+        s.Tick();
+        s.Run(TimeSpan.FromMinutes(16)); // cut at 12:15 after 15 idle minutes
+
+        var why = s.Last.Explanations["maria"];
+        Assert.Contains("Apagado por reposo desde las 12:15", why);
+        Assert.Contains("a las 13:15", why);
+    }
+
+    [Fact]
+    public void Full_plug_explains_its_rearm_threshold()
+    {
+        var s = new Scenario().Plug("cama", on: true, power: 0);
+        s.Tick();
+        s.Advance(Min);
+        s.SetPower("cama", 10);
+        s.Device("gt7", 79, onCharger: true);
+        s.Tick();
+        s.Advance(Min);
+        s.SetBattery("gt7", 80);
+        s.Tick();
+
+        Assert.Contains("baje a 60%", s.Last.Explanations["cama"]);
+    }
+
+    [Fact]
+    public void Explanations_do_not_change_every_tick_so_traces_stay_small()
+    {
+        var s = new Scenario().Plug("maria", on: true, power: 0);
+        s.Tick();
+        var seen = new HashSet<string>();
+        for (var i = 0; i < 70; i++)
+        {
+            s.Advance(Min);
+            s.Tick();
+            seen.Add(s.Last.Explanations["maria"]);
+        }
+
+        // Off-idle, probe, idle again: a handful of distinct texts over 70 minutes, not one per minute.
+        Assert.InRange(seen.Count, 1, 4);
+    }
+
+    [Theory]
+    [InlineData(PlugMode.Manual, "Modo manual")]
+    [InlineData(PlugMode.Workstation, "Estacion de trabajo")]
+    public void Non_smart_modes_say_why_nothing_happens(PlugMode mode, string expected)
+    {
+        var s = new Scenario().Plug("mesa", on: true, mode: mode);
+        s.Tick();
+        Assert.Contains(expected, s.Last.Explanations["mesa"]);
+    }
+}

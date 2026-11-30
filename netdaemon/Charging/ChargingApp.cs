@@ -2,6 +2,7 @@
 using System.Reactive.Concurrency;
 using System.Reactive.Linq;
 using Charging.Core;
+using Companion.Tracing;
 using Microsoft.Extensions.Logging;
 using NetDaemon.AppModel;
 using NetDaemon.HassModel;
@@ -22,6 +23,7 @@ public sealed class ChargingApp : IDisposable
     private readonly ILogger<ChargingApp> _log;
     private readonly ChargingConfig _config;
     private readonly ChargingEngine _engine = new();
+    private readonly AutomationTracer _trace;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, DateTimeOffset> _onChargerSince = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string Text, DateTimeOffset At)> _dryRunLogged = new(StringComparer.Ordinal);
@@ -35,18 +37,24 @@ public sealed class ChargingApp : IDisposable
         _ha = ha;
         _log = log;
         _config = config.Value;
+        _trace = TraceHub.Default.For("Charging", log);
 
         var problems = Validate(_config).ToList();
-        foreach (var p in problems)
-        {
-            _log.LogError("Charging config: {Problem}", p);
-        }
-
         if (problems.Count > 0)
         {
-            _log.LogError("Charging app is idle until ChargingConfig.yaml is fixed");
+            var run = _trace.Run("startup");
+            foreach (var p in problems)
+            {
+                run.Error(null, $"Config: {p}");
+            }
+
+            run.Note(null, "Idle until ChargingConfig.yaml is fixed");
             return;
         }
+
+        _trace
+            .Reads(WatchedEntities())
+            .Writes(_config.Plugs.SelectMany(p => new[] { p.Switch, p.Status }));
 
         _log.LogInformation(
             "Charging app started: {Plugs} plugs, {Devices} devices, {Mode}",
@@ -97,28 +105,31 @@ public sealed class ChargingApp : IDisposable
 
     private void Evaluate(string trigger)
     {
+        var run = _trace.Run(trigger);
         try
         {
             lock (_gate)
             {
-                EvaluateLocked(trigger);
+                EvaluateLocked(run);
             }
         }
         catch (Exception e)
         {
             // Never let one bad evaluation tear down the subscriptions.
+            run.Error(null, e);
             _log.LogError(e, "Charging evaluation failed (trigger {Trigger})", trigger);
         }
     }
 
-    private void EvaluateLocked(string trigger)
+    private void EvaluateLocked(TraceRun run)
     {
         if (!IsEnabled())
         {
             if (_wasEnabled)
             {
-                _log.LogInformation("Charging engine disabled by {Entity}; plugs are left as they are", _config.EnabledEntity);
+                run.Note(null, $"Desactivado por {_config.EnabledEntity}; los enchufes se dejan como estan");
                 _engine.Reset();
+                _trace.ResetDecisions();
             }
 
             _wasEnabled = false;
@@ -127,16 +138,21 @@ public sealed class ChargingApp : IDisposable
 
         if (!_wasEnabled)
         {
-            _log.LogInformation("Charging engine enabled");
+            run.Note(null, IsDryRun() ? "Activado (DRY-RUN: no se conmuta nada)" : "Activado");
             _wasEnabled = true;
         }
 
         var snapshot = BuildSnapshot();
         var result = _engine.Evaluate(snapshot);
 
+        foreach (var (plugId, why) in result.Explanations)
+        {
+            run.Decision(plugId, why);
+        }
+
         foreach (var cmd in result.Commands)
         {
-            Execute(cmd, trigger);
+            Execute(cmd, run, snapshot, result);
         }
 
         foreach (var (plugId, text) in result.Status)
@@ -164,7 +180,8 @@ public sealed class ChargingApp : IDisposable
 
     private Snapshot BuildSnapshot()
     {
-        var now = DateTimeOffset.UtcNow;
+        // Local time, so explanations like "probe at 14:45" match the clock in HA.
+        var now = DateTimeOffset.Now;
         var s = _config.Settings;
         var defaults = new ChargingSettings();
         var settings = defaults with
@@ -209,25 +226,51 @@ public sealed class ChargingApp : IDisposable
         return new Snapshot(now, leaving, settings, plugs, devices);
     }
 
-    private void Execute(PlugCommand cmd, string trigger)
+    private void Execute(PlugCommand cmd, TraceRun run, Snapshot snapshot, EngineResult result)
     {
         var plug = _config.Plugs.First(p => p.Id == cmd.PlugId);
         var service = cmd.Kind == CommandKind.TurnOn ? "turn_on" : "turn_off";
+        var dry = IsDryRun();
 
-        if (IsDryRun())
+        // In dry run the plug never changes, so the engine repeats its command after each timeout:
+        // record it again only when it changes or every 30 minutes.
+        if (!dry || ShouldLogDryRun($"cmd:{plug.Id}", $"{service}: {cmd.Reason}"))
         {
-            var text = $"{service}: {cmd.Reason}";
-            var key = $"cmd:{plug.Id}";
-            if (ShouldLogDryRun(key, text))
-            {
-                _log.LogInformation("[DRY-RUN] {Plug} ({Switch}) would {Text} (trigger {Trigger})", plug.Id, plug.Switch, text, trigger);
-            }
-
-            return;
+            run.Action(plug.Id, plug.Switch, "switch." + service, cmd.Reason, dry, Inputs(plug, snapshot, result));
         }
 
-        _log.LogInformation("{Plug} ({Switch}) {Service}: {Reason} (trigger {Trigger})", plug.Id, plug.Switch, service, cmd.Reason, trigger);
-        _ha.CallService("switch", service, ServiceTarget.FromEntity(plug.Switch));
+        if (!dry)
+        {
+            _ha.CallService("switch", service, ServiceTarget.FromEntity(plug.Switch));
+        }
+    }
+
+    /// <summary>What the engine saw for this plug when it decided, for the trace.</summary>
+    private Dictionary<string, string?> Inputs(PlugConfig plug, Snapshot snapshot, EngineResult result)
+    {
+        var reading = snapshot.Plugs.First(p => p.Id == plug.Id);
+        var inputs = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            [plug.Switch] = reading.IsOn switch { true => "on", false => "off", null => "unavailable" },
+            ["mode"] = reading.Mode.ToString(),
+            ["leaving_home"] = snapshot.LeavingHome ? "on" : "off",
+        };
+        if (plug.Power is not null)
+        {
+            inputs[plug.Power] = reading.PowerW?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        if (result.AssignedDevices.GetValueOrDefault(plug.Id) is { } deviceId
+            && snapshot.Devices.FirstOrDefault(d => d.Id == deviceId) is { } device
+            && _config.Devices.FirstOrDefault(d => d.Id == deviceId) is { } deviceConfig)
+        {
+            inputs["device"] = device.Name;
+            inputs[deviceConfig.Battery] = device.BatteryPct?.ToString("0", System.Globalization.CultureInfo.InvariantCulture);
+            inputs[deviceConfig.ChargingEntity] = _ha.Entity(deviceConfig.ChargingEntity).State;
+            inputs["limit"] = device.Limit.ToString("0", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        return inputs;
     }
 
     private void WriteStatus(PlugConfig plug, string text)

@@ -80,11 +80,15 @@ public enum CommandKind
 /// <summary>An action the host must perform on a plug.</summary>
 public sealed record PlugCommand(string PlugId, CommandKind Kind, string Reason);
 
-/// <summary>Result of an evaluation: commands to execute and the status text for every plug.</summary>
+/// <summary>
+/// Result of an evaluation: commands to execute, the status text for every plug, which device each plug
+/// is charging, and a plain-language explanation of why each plug is in its current state.
+/// </summary>
 public sealed record EngineResult(
     IReadOnlyList<PlugCommand> Commands,
     IReadOnlyDictionary<string, string> Status,
-    IReadOnlyDictionary<string, string?> AssignedDevices);
+    IReadOnlyDictionary<string, string?> AssignedDevices,
+    IReadOnlyDictionary<string, string> Explanations);
 
 /// <summary>Status texts written to <c>input_text.enchufe_*_dispositivo</c>.</summary>
 public static class StatusText

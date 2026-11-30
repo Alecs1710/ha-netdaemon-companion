@@ -57,12 +57,14 @@ public sealed class ChargingEngine
         return new EngineResult(
             commands,
             status,
-            _plugs.ToDictionary(kv => kv.Key, kv => kv.Value.AssignedDeviceId, StringComparer.Ordinal));
+            _plugs.ToDictionary(kv => kv.Key, kv => kv.Value.AssignedDeviceId, StringComparer.Ordinal),
+            _plugs.ToDictionary(kv => kv.Key, kv => kv.Value.Why ?? "", StringComparer.Ordinal));
     }
 
     private static string EvaluateManual(PlugState state)
     {
         state.Clear();
+        state.Why = "Modo manual: el motor no toca este enchufe";
         return StatusText.Manual;
     }
 
@@ -73,15 +75,18 @@ public sealed class ChargingEngine
 
         if (plug.IsOn is null)
         {
+            state.Why = "Enchufe no disponible: sin acciones";
             return StatusText.Unavailable;
         }
 
         if (state.IsAwaitingCommand(plug, s))
         {
+            state.Why = "Esperando a que Home Assistant aplique la orden";
             return StatusText.Workstation;
         }
 
         state.Phase = PlugPhase.On;
+        state.Why = "Estacion de trabajo: se mantiene encendido";
         if (plug.IsOn == false)
         {
             Issue(plug, state, s, CommandKind.TurnOn, "modo estacion de trabajo", commands);
@@ -99,6 +104,7 @@ public sealed class ChargingEngine
     {
         if (plug.IsOn is null)
         {
+            state.Why = "Enchufe no disponible: sin acciones";
             return StatusText.Unavailable;
         }
 
@@ -106,6 +112,7 @@ public sealed class ChargingEngine
 
         if (state.IsAwaitingCommand(plug, s))
         {
+            state.Why = "Esperando a que Home Assistant aplique la orden";
             return state.LastStatus ?? StatusText.Waiting;
         }
 
@@ -169,6 +176,7 @@ public sealed class ChargingEngine
             Issue(plug, state, s, CommandKind.TurnOff, $"{assigned.Name} al {pct:0}% (limite {EffectiveLimit(assigned, s):0}%)", commands);
             state.Phase = PlugPhase.OffFull;
             state.OffSince = s.Now;
+            state.Why = FullWhy(assigned, state, s);
             return StatusText.Full(assigned.Name);
         }
 
@@ -184,15 +192,26 @@ public sealed class ChargingEngine
             state.Phase = PlugPhase.OffIdle;
             state.OffSince = s.Now;
             state.AssignedDeviceId = null;
+            state.Why = IdleWhy(state, s);
             return StatusText.Suspended;
         }
 
         if (assigned is not null)
         {
+            state.Why = $"Cargando {assigned.Name} hasta {EffectiveLimit(assigned, s):0}%";
             return StatusText.Charging(assigned.Name);
         }
 
-        return drawing ? StatusText.External : StatusText.Waiting;
+        if (drawing)
+        {
+            state.Why = "Encendido y consumiendo; dispositivo no identificado, se deja cargar";
+            return StatusText.External;
+        }
+
+        state.Why = state.PowerLowSince is { } since
+            ? $"Encendido sin consumo desde las {since:HH:mm}; se apaga a las {since + settings.IdleDuration:HH:mm} si sigue asi"
+            : "Encendido, esperando un dispositivo";
+        return StatusText.Waiting;
     }
 
     private string EvaluateSmartOff(
@@ -214,6 +233,7 @@ public sealed class ChargingEngine
             {
                 state.Phase = PlugPhase.OffIdle;
                 state.AssignedDeviceId = null;
+                state.Why = IdleWhy(state, s);
                 return StatusText.Suspended;
             }
 
@@ -233,10 +253,12 @@ public sealed class ChargingEngine
                 {
                     Issue(plug, state, s, CommandKind.TurnOn, reason, commands);
                     StartSession(state, s.Now, keepDevice: true);
+                    state.Why = $"Encendido para cargar {assigned.Name}: {reason}";
                     return StatusText.Charging(assigned.Name);
                 }
             }
 
+            state.Why = FullWhy(assigned, state, s);
             return StatusText.Full(assigned.Name);
         }
 
@@ -257,11 +279,28 @@ public sealed class ChargingEngine
             {
                 Issue(plug, state, s, CommandKind.TurnOn, reason, commands);
                 StartSession(state, s.Now, keepDevice: false);
+                state.Why = $"Encendido: {reason}";
                 return StatusText.Waiting;
             }
         }
 
+        state.Why = IdleWhy(state, s);
         return StatusText.Suspended;
+    }
+
+    private static string FullWhy(DeviceReading device, PlugState state, Snapshot s)
+    {
+        var rearmAt = device.Limit - s.Settings.HysteresisPct;
+        var cooldownUntil = (state.OffSince ?? s.Now) + s.Settings.Cooldown;
+        var leaving = s.LeavingHome && device.ChargeFullWhenLeaving ? "; o ya, por salir de casa (100%)" : "";
+        return $"Completo ({device.Name}); se vuelve a encender cuando baje a {rearmAt:0}%{leaving}, no antes de las {cooldownUntil:HH:mm}";
+    }
+
+    private static string IdleWhy(PlugState state, Snapshot s)
+    {
+        var off = state.OffSince ?? s.Now;
+        var probeAt = off + (s.Settings.ProbeInterval > s.Settings.Cooldown ? s.Settings.ProbeInterval : s.Settings.Cooldown);
+        return $"Apagado por reposo desde las {off:HH:mm}; se enciende para comprobar a las {probeAt:HH:mm}";
     }
 
     private DeviceReading? FindNewDevice(string plugId, PlugState state, Snapshot s, IEnumerable<DeviceReading> devices)
@@ -318,6 +357,9 @@ public sealed class ChargingEngine
         public DateTimeOffset? PendingSince { get; set; }
         public string? LastStatus { get; set; }
 
+        /// <summary>Plain-language explanation of the current state, for traces.</summary>
+        public string? Why { get; set; }
+
         /// <summary>
         /// True while a command we issued has not shown up in HA yet, so the stale state is not mistaken
         /// for a manual change. Clears once the switch matches, or after the command timeout.
@@ -351,6 +393,7 @@ public sealed class ChargingEngine
             Pending = null;
             PendingSince = null;
             LastStatus = null;
+            Why = null;
         }
     }
 }
