@@ -1,0 +1,11 @@
+bin/
+obj/
+publish/
+.vs/
+.idea/
+*.user
+TestResults/
+# Local connection settings with your HA token. Never commit them.
+appsettings.Development.json
+**/appsettings.Development.json
+.env
