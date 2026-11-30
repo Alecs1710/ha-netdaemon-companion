@@ -1,4 +1,4 @@
-# Opens pull requests when NetDaemon (or anything else) has an update.
+# Only tells you about NetDaemon updates, as one pull request a month.
 # NetDaemon packages and the base image share a version: merge them together and bump
 # "version" in ha_companion/config.yaml so Home Assistant offers the update.
 version: 2
@@ -6,15 +6,16 @@ updates:
   - package-ecosystem: nuget
     directory: /ha_companion
     schedule:
-      interval: weekly
+      interval: monthly
+    allow:
+      - dependency-name: "NetDaemon.*"
     groups:
       netdaemon:
         patterns: ["NetDaemon.*"]
   - package-ecosystem: docker
     directory: /ha_companion
     schedule:
-      interval: weekly
-  - package-ecosystem: github-actions
-    directory: /
-    schedule:
       interval: monthly
+    allow:
+      - dependency-name: "net-daemon/netdaemon_addon6"
+      - dependency-name: "ghcr.io/net-daemon/netdaemon_addon6"
