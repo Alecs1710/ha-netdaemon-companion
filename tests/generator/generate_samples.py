@@ -11,16 +11,25 @@ import generator  # noqa: E402
 out = pathlib.Path(sys.argv[1])
 out.mkdir(parents=True, exist_ok=True)
 samples = pathlib.Path(__file__).parent / "samples"
+shapes = {}
+for path in sorted((samples / "shapes").glob("*.yaml")):
+    shape = generator.normalize_shape(yaml.safe_load(path.read_text(encoding="utf-8")))
+    shapes[shape["id"]] = shape
+for shape in shapes.values():
+    if problems := generator.validate_shape(shape, set(shapes)):
+        sys.exit(f"shape {shape['id']}: {problems}")
 pools = [generator.normalize_pool(yaml.safe_load(p.read_text(encoding="utf-8"))) for p in sorted((samples / "pools").glob("*.yaml"))]
 pool_ids = {p["id"] for p in pools}
+pool_shapes = {p["id"]: p.get("shape") for p in pools}
+slots_of = {p["id"]: generator.slot_names(shapes[p.get("shape") or p.get("members_shape")]) for p in pools if (p.get("shape") or p.get("members_shape")) in shapes}
 for p in pools:
-    problems = generator.validate_pool(p, pool_ids)
+    problems = generator.validate_pool(p, pool_ids, shapes, pool_shapes)
     if problems:
         sys.exit(f"pool {p['id']}: {problems}")
 automations = []
 for sample in sorted(samples.glob("*.yaml")):
     defn = yaml.safe_load(sample.read_text(encoding="utf-8"))
-    problems = generator.validate(defn, pool_ids)
+    problems = generator.validate(defn, pool_ids, slots_of)
     if problems:
         sys.exit(f"{sample.name}: {problems}")
     automations.append(generator.normalize(defn))

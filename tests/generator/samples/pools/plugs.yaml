@@ -1,0 +1,4 @@
+id: laptop_plug
+name: Laptop plug
+shape: smart_switch
+slots: {switch: switch.plug_a, power: sensor.meter_b_power}

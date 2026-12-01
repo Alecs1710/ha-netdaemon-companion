@@ -1,0 +1,6 @@
+id: smart_switch
+name: Smart switch
+slots:
+  - {name: switch, label: Switch, domain: [switch, light]}
+  - {name: power, label: Power, domain: [sensor], device_class: [power]}
+  - {name: energy, label: Energy, domain: [sensor], device_class: [energy], required: false}

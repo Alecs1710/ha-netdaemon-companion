@@ -29,7 +29,7 @@ from .supervisor import Supervisor, SupervisorError
 
 _LOGGER = logging.getLogger(__name__)
 FRONTEND = pathlib.Path(__file__).parent / "frontend"
-KIND = vol.In(["automation", "pool"])
+KIND = vol.In(["automation", "pool", "shape"])
 PLATFORMS = ["switch", "light", "select"]
 
 
@@ -249,7 +249,7 @@ async def ws_netdaemon_log(hass, connection, msg):
 @websocket_api.async_response
 async def ws_list(hass, connection, msg):
     c = _companion(hass)
-    func = c.store.list_automations if msg["kind"] == "automation" else c.store.list_pools
+    func = {"automation": c.store.list_automations, "pool": c.store.list_pools, "shape": c.store.list_shapes}[msg["kind"]]
     items = await _run(hass, func)
     if msg["kind"] == "automation":
         switches, _ = c.switch_ids()
@@ -271,7 +271,7 @@ async def ws_get(hass, connection, msg):
     if msg["kind"] == "pool":
         pools = await _run(hass, store.list_pools)
         item["member_of"] = next((p.get("member_of", []) for p in pools if p["id"] == msg["item_id"]), [])
-    key = msg["item_id"] if msg["kind"] == "automation" else f"pool:{msg['item_id']}"
+    key = msg["item_id"] if msg["kind"] == "automation" else f"{msg['kind']}:{msg['item_id']}"
     connection.send_result(msg["id"], {"item": item, "problems": store.problems.get(key, [])})
 
 
@@ -331,9 +331,20 @@ async def ws_preview(hass, connection, msg):
     pools = await _run(hass, store.pool_ids)
     if msg["kind"] == "automation":
         d = generator.normalize(msg["item"])
-        problems = generator.validate(d, pools)
-        runs = None if problems else generator.model_automation(d)
+        slots_of = await _run(hass, store.slots_of)
+        problems = generator.validate(d, pools, slots_of)
+        if problems:
+            runs = None
+        elif d.get("for_each"):
+            all_pools = {p["id"]: p for p in await _run(hass, store.list_pools, False) if not p.get("broken")}
+            runs = [generator.model_automation(i) for i in generator.instances(d, all_pools)] or None
+        else:
+            runs = generator.model_automation(d)
         code = "" if problems or not generator.code_blocks(d) else generator.generate_code([d])
+    elif msg["kind"] == "shape":
+        d = generator.normalize_shape(msg["item"])
+        problems = generator.validate_shape(d)
+        runs, code = None, ""
     else:
         d = generator.normalize_pool(msg["item"])
         problems = generator.validate_pool(d, pools | {d["id"]})

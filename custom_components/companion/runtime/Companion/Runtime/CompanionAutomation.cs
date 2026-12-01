@@ -115,6 +115,11 @@ public abstract class CompanionAutomation : IDisposable
     /// <summary>Decide whether a run continues. Use <see cref="AutomationRun.All"/> so every condition is traced.</summary>
     protected abstract bool Conditions(AutomationRun run);
 
+    /// <summary>Called for every new run before it starts (e.g. to give it its slots).</summary>
+    protected virtual void Prepare(AutomationRun run)
+    {
+    }
+
     /// <summary>The actions of a run.</summary>
     protected abstract Task Actions(AutomationRun run);
 
@@ -301,6 +306,7 @@ public abstract class CompanionAutomation : IDisposable
             }
 
             run = new AutomationRun(Home, Scheduler, Tracer.Run(trigger), DryRun);
+            Prepare(run);
             _active.Add(run);
             if (Mode == RunMode.Queued)
             {

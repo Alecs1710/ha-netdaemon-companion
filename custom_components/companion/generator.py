@@ -152,7 +152,8 @@ def normalize_target(target):
 
 
 def target_is_empty(target):
-    return not any(normalize_target(target).values())
+    has_slots = isinstance(target, dict) and bool(as_list(target.get("slot_id")))
+    return not has_slots and not any(normalize_target(target).values())
 
 
 def describe_target(target):
@@ -173,6 +174,9 @@ def _step_target(step):
     for legacy in as_list(step.get("entity")) + as_list(step.get("targets")):
         if legacy not in t["entity_id"]:
             t["entity_id"].append(legacy)
+    slots = as_list((step.get("target") or {}).get("slot_id")) if isinstance(step.get("target"), dict) else []
+    if slots:
+        t["slot_id"] = list(dict.fromkeys(slots))
     exclude = (step.get("target") or {}).get("exclude") if isinstance(step.get("target"), dict) else None
     if isinstance(exclude, dict):
         ex = {k: v for k, v in normalize_target(exclude).items() if v}
@@ -229,6 +233,7 @@ def normalize(defn):
     d["enabled"] = bool(d.get("enabled", True))
     d["dry_run"] = bool(d.get("dry_run", False))
     d["mode"] = d.get("mode") if d.get("mode") in MODES else "single"
+    d["for_each"] = str(d["for_each"]) if d.get("for_each") else None
     for key in ("triggers", "conditions", "actions"):
         d[key] = _normalize_steps(d.get(key), key)
     return d
@@ -274,12 +279,96 @@ def normalize_pool(defn):
     d.pop("member_of", None)  # stored in the parent pools, not here
     d["include"] = _pool_rows(d.get("include"))
     d["exclude"] = _pool_rows(d.get("exclude"))
+    for key in ("shape", "members_shape"):
+        if d.get(key):
+            d[key] = str(d[key])
+        else:
+            d.pop(key, None)
+    if d.get("shape"):
+        d["slots"] = {str(k): _slot_value(v) for k, v in (d.get("slots") or {}).items() if _slot_value(v)}
+    else:
+        d.pop("slots", None)
     return d
+
+
+# ---------------------------------------------------------------- shapes
+
+def normalize_shape(defn):
+    """A shape: named slots a pool can fill. A slot holds one entity (optionally of some domains and device
+    classes) or one pool of another shape."""
+    d = dict(defn or {})
+    d["name"] = str(d.get("name") or "").strip()
+    d["id"] = str(d.get("id") or slug(d["name"]))
+    slots = []
+    for x in d.get("slots") or []:
+        if not isinstance(x, dict):
+            continue
+        slot = {"name": str(x.get("name") or "").strip(), "label": str(x.get("label") or x.get("name") or "").strip(),
+                "required": bool(x.get("required", True))}
+        if x.get("shape"):
+            slot["shape"] = str(x["shape"])
+        else:
+            if as_list(x.get("domain")):
+                slot["domain"] = as_list(x.get("domain"))
+            if as_list(x.get("device_class")):
+                slot["device_class"] = as_list(x.get("device_class"))
+        slots.append(slot)
+    d["slots"] = slots
+    return d
+
+
+def validate_shape(defn, shapes=None):
+    d = normalize_shape(defn)
+    errors = []
+    if not d["name"]:
+        errors.append("Give the shape a name.")
+    if not ID.match(d["id"]):
+        errors.append("The id may only contain lowercase letters, digits and _.")
+    if not d["slots"]:
+        errors.append("Add at least one slot.")
+    seen = set()
+    for i, slot in enumerate(d["slots"], 1):
+        where = f"Slot {i}"
+        if not ID.match(slot["name"]):
+            errors.append(f"{where}: give it a name of lowercase letters, digits and _ (like power).")
+        elif slot["name"] in seen:
+            errors.append(f"{where}: there is already a slot '{slot['name']}'.")
+        seen.add(slot["name"])
+        if slot.get("shape"):
+            if slot["shape"] == d["id"]:
+                errors.append(f"{where}: a shape cannot contain itself.")
+            elif shapes is not None and slot["shape"] not in shapes:
+                errors.append(f"{where}: there is no shape '{slot['shape']}'.")
+        for dom in slot.get("domain", []):
+            if not DOMAIN.match(dom):
+                errors.append(f"{where}: '{dom}' is not a domain (like sensor).")
+    return errors
+
+
+def slot_names(shape):
+    return [s["name"] for s in normalize_shape(shape)["slots"]]
+
+
+def _slot_value(v):
+    """A slot's value: an entity id, or 'pool:<id>' for a pool slot."""
+    return str(v).strip() if v not in (None, "") else None
+
+
+def pool_slot_target(pool):
+    """The target made of a shaped pool's filled slots."""
+    entities = [v for v in (pool.get("slots") or {}).values() if v and not str(v).startswith("pool:")]
+    pools = [str(v)[5:] for v in (pool.get("slots") or {}).values() if v and str(v).startswith("pool:")]
+    t = {}
+    if entities:
+        t["entity_id"] = entities
+    if pools:
+        t["pool_id"] = pools
+    return t
 
 
 def pool_references(pool):
     """Ids of the pools a (normalized) pool includes or excludes."""
-    refs = []
+    refs = list(pool_slot_target(pool).get("pool_id", []))
     for row in pool.get("include", []) + pool.get("exclude", []):
         refs.extend(p for p in row["target"].get("pool_id", []) if p not in refs)
     return refs
@@ -296,9 +385,15 @@ def rename_pool_references(pool, renamed):
 
 # ---------------------------------------------------------------- validation
 
-def _validate_target(where, target, errors, pools):
+def _validate_target(where, target, errors, pools, slots=None):
     t = normalize_target(target)
-    if not any(t.values()):
+    used_slots = as_list((target or {}).get("slot_id")) if isinstance(target, dict) else []
+    for name in used_slots:
+        if slots is None:
+            errors.append(f"{where}: slots (like '{name}') only work in an automation that runs For each.")
+        elif name not in slots:
+            errors.append(f"{where}: there is no slot '{name}' in the shape it runs for.")
+    if not any(t.values()) and not used_slots:
         errors.append(f"{where}: choose what it applies to (entities, areas, devices, labels or pools).")
         return
     for e in t["entity_id"]:
@@ -310,11 +405,21 @@ def _validate_target(where, target, errors, pools):
                 errors.append(f"{where}: there is no pool '{p}'.")
 
 
-def validate(defn, pools=None):
+def validate(defn, pools=None, slots_of=None):
     """Problems in plain language; empty when the automation can be generated.
-    pools: the existing pool ids, to check references (None skips that check)."""
+    pools: the existing pool ids, to check references (None skips that check).
+    slots_of: pool id -> slot names, for the pools an automation can run For each (None skips that check)."""
     d = normalize(defn)
     errors = []
+    slots = None
+    if d["for_each"]:
+        if slots_of is None:
+            slots = _ANY
+        elif d["for_each"] not in slots_of:
+            errors.append(f"For each: '{d['for_each']}' is not a pool with a shape or a collection.")
+            slots = _ANY
+        else:
+            slots = slots_of[d["for_each"]]
     if not d["name"]:
         errors.append("Give the automation a name.")
     if not ID.match(d["id"]):
@@ -352,7 +457,7 @@ def validate(defn, pools=None):
         if kind not in TRIGGERS:
             errors.append(f"{where}: unknown type '{kind}'.")
         elif kind in ("state", "number"):
-            _validate_target(where, t.get("target"), errors, pools)
+            _validate_target(where, t.get("target"), errors, pools, slots)
             if kind == "number":
                 number_range(where, t)
             duration(where, t.get("for"))
@@ -369,7 +474,7 @@ def validate(defn, pools=None):
             if kind not in CONDITIONS:
                 errors.append(f"{where}: unknown type '{kind}'.")
             elif kind in ("state", "not_state", "number"):
-                _validate_target(where, c.get("target"), errors, pools)
+                _validate_target(where, c.get("target"), errors, pools, slots)
                 if kind == "number":
                     number_range(where, c)
                 elif not as_list(c.get("states")):
@@ -391,7 +496,7 @@ def validate(defn, pools=None):
                 if not SERVICE.match(str(a.get("service") or "")):
                     errors.append(f"{where}: choose an action (like light.turn_on).")
                 if not target_is_empty(a.get("target")):
-                    _validate_target(where, a.get("target"), errors, pools)
+                    _validate_target(where, a.get("target"), errors, pools, slots)
                 if a.get("data") not in (None, "") and not isinstance(a.get("data"), dict):
                     errors.append(f"{where}: data must be a list of name: value pairs.")
             elif kind == "delay":
@@ -431,6 +536,14 @@ def validate(defn, pools=None):
     return errors
 
 
+class _AnySlots:
+    def __contains__(self, item):
+        return True
+
+
+_ANY = _AnySlots()
+
+
 def _waits(actions):
     """Whether a list of actions (or anything inside it) waits: a delay, or C# that may wait."""
     for a in actions:
@@ -441,15 +554,53 @@ def _waits(actions):
     return False
 
 
-def validate_pool(defn, pools=None):
+def validate_pool(defn, pools=None, shapes=None, pool_shapes=None):
+    """shapes: shape id -> shape; pool_shapes: pool id -> its shape id (None for none). Both optional."""
     d = normalize_pool(defn)
     errors = []
     if not d["name"]:
         errors.append("Give the pool a name.")
     if not ID.match(d["id"]):
         errors.append("The id may only contain lowercase letters, digits and _.")
-    if not d["include"]:
+    if not d["include"] and not d.get("shape"):
         errors.append("Add what the pool contains.")
+    if d.get("shape") and shapes is not None:
+        shape = shapes.get(d["shape"])
+        if shape is None:
+            errors.append(f"There is no shape '{d['shape']}'.")
+        else:
+            by_name = {x["name"]: x for x in normalize_shape(shape)["slots"]}
+            for name in d["slots"]:
+                if name not in by_name:
+                    errors.append(f"Slot '{name}' is not in the shape {shape['name']}.")
+            for name, slot in by_name.items():
+                v = d["slots"].get(name)
+                label = slot["label"] or name
+                if not v:
+                    if slot["required"]:
+                        errors.append(f"Fill the slot '{label}'.")
+                elif slot.get("shape"):
+                    if not v.startswith("pool:"):
+                        errors.append(f"Slot '{label}': choose a pool of shape {slot['shape']}.")
+                    elif pool_shapes is not None and pool_shapes.get(v[5:], "") != slot["shape"]:
+                        errors.append(f"Slot '{label}': the pool '{v[5:]}' is not of shape {slot['shape']}.")
+                else:
+                    if not ENTITY.match(v):
+                        errors.append(f"Slot '{label}': '{v}' is not an entity id.")
+                    elif slot.get("domain") and v.split(".")[0] not in slot["domain"]:
+                        errors.append(f"Slot '{label}': {v} is not a {' or '.join(slot['domain'])}.")
+    if d.get("members_shape"):
+        if shapes is not None and d["members_shape"] not in shapes:
+            errors.append(f"There is no shape '{d['members_shape']}'.")
+        for row in d["include"]:
+            other = {k: v for k, v in row["target"].items() if k != "pool_id"}
+            if other or row.get("only"):
+                errors.append(f"A collection only holds pools (of shape {d['members_shape']}), not entities, areas or devices.")
+                break
+        if pool_shapes is not None:
+            for x in [x for row in d["include"] for x in row["target"].get("pool_id", [])]:
+                if pool_shapes.get(x) != d["members_shape"]:
+                    errors.append(f"'{x}' is not a pool of shape {d['members_shape']}, so it cannot be in this collection.")
     for key, label in (("include", "Contains"), ("exclude", "Leave out")):
         for i, row in enumerate(d[key], 1):
             where = f"{label} {i}"
@@ -558,6 +709,8 @@ def model_automation(defn, switch=None):
     d = normalize(defn)
     reads, writes = [], []
     m = {"id": d["id"], "name": d["name"], "dry_run": d["dry_run"], "mode": d["mode"], "switch": switch}
+    if defn.get("slots"):
+        m["slots"] = dict(defn["slots"])
     for key in ("triggers", "conditions", "actions"):
         m[key] = _model_steps(d[key], key, reads, writes)
     m["reads"] = list(dict.fromkeys(reads))
@@ -567,19 +720,59 @@ def model_automation(defn, switch=None):
 
 def model_pool(defn):
     p = normalize_pool(defn)
+    slot_rows = [pool_slot_target(p)] if pool_slot_target(p) else []
     return {"id": p["id"], "name": p["name"],
-            "include": [_model_target({**r["target"], **({"only": r["only"]} if r.get("only") else {})}) for r in p["include"]],
+            "include": [_model_target(t) for t in slot_rows] + [_model_target({**r["target"], **({"only": r["only"]} if r.get("only") else {})}) for r in p["include"]],
             "exclude": [_model_target({**r["target"], **({"only": r["only"]} if r.get("only") else {})}) for r in p["exclude"]]}
+
+
+def instances(defn, pools_by_id):
+    """An automation as it runs: once, or once per member when it runs For each (a shaped pool runs for itself,
+    a collection for each of its pools). Slots in targets become that member's entities and pools."""
+    import copy
+
+    d = normalize(defn)
+    if not d["for_each"]:
+        return [d]
+    pool = pools_by_id.get(d["for_each"])
+    if pool is None:
+        return []
+    if pool.get("shape"):
+        members = [pool]
+    else:
+        members = [pools_by_id[x] for row in pool.get("include", []) for x in row["target"].get("pool_id", []) if x in pools_by_id]
+    out = []
+    for member in members:
+        slots = member.get("slots") or {}
+        inst = copy.deepcopy(d)
+        inst["base_id"] = d["id"]
+        inst["id"] = f"{d['id']}__{member['id']}"
+        inst["name"] = f"{d['name']} · {member['name']}"
+        inst["for_each"] = None
+        inst["slots"] = dict(slots)
+        for step in walk_steps(inst):
+            t = step.get("target")
+            if isinstance(t, dict) and t.get("slot_id"):
+                for name in t.pop("slot_id"):
+                    v = slots.get(name)
+                    if v and v.startswith("pool:"):
+                        t.setdefault("pool_id", []).append(v[5:])
+                    elif v:
+                        t.setdefault("entity_id", []).append(v)
+        out.append(inst)
+    return out
 
 
 def model(automations, pools, switches=None, kill_all=None):
     """The whole model.json. automations/pools: valid definitions; switches: automation id -> kill switch entity."""
     switches = switches or {}
+    by_id = {p["id"]: normalize_pool(p) for p in pools}
+    runs = [inst for a in automations for inst in instances(a, by_id)]
     return {
         "version": 1,
         "kill_all": kill_all,
         "pools": [model_pool(p) for p in sorted(pools, key=lambda x: x["id"])],
-        "automations": [model_automation(a, switches.get(normalize(a)["id"])) for a in sorted(automations, key=lambda x: normalize(x)["id"])],
+        "automations": [model_automation(a, switches.get(a.get("base_id") or a["id"])) for a in sorted(runs, key=lambda x: x["id"])],
     }
 
 

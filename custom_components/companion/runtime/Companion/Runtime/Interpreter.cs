@@ -69,6 +69,15 @@ public sealed class ModelAutomation : CompanionAutomation
         }
     }
 
+    protected override void Prepare(AutomationRun run)
+    {
+        if (_def.TryGetProperty("slots", out var slots) && slots.ValueKind == JsonValueKind.Object)
+        {
+            run.Slots = slots.EnumerateObject().Where(p => p.Value.ValueKind == JsonValueKind.String)
+                .ToDictionary(p => p.Name, p => p.Value.GetString()!, StringComparer.Ordinal);
+        }
+    }
+
     protected override bool Conditions(AutomationRun run) => Check(Model.Items(_def, "conditions"), run);
 
     protected override Task Actions(AutomationRun run) => Do(Model.Items(_def, "actions"), run);

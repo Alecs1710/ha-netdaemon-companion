@@ -154,6 +154,25 @@ public class HostTests : IDisposable
     }
 
     [Fact]
+    public void An_automation_for_each_member_sees_its_slots()
+    {
+        string? seen = null;
+        CodeBlocks.Add("slot_test", action: (run, _) => { seen = run.Slot("power"); return Task.CompletedTask; });
+        var a = new
+        {
+            id = "charge__laptop", name = "Charge · Laptop", dry_run = false, mode = "single",
+            slots = new Dictionary<string, string> { ["switch"] = "switch.plug_a", ["power"] = "sensor.meter_b_power" },
+            triggers = new object[] { new { type = "state", target = new { entity_id = new[] { "input_button.go" } } } },
+            conditions = Array.Empty<object>(),
+            actions = new object[] { new { type = "code", key = "slot_test", label = "Slot" } },
+        };
+        using var host = new CompanionHost(_home, _clock, null, null, Model(new { pools = Array.Empty<object>(), automations = new[] { a } }), _hub);
+        Press();
+        _clock.AdvanceBy(TimeSpan.FromSeconds(1));
+        Assert.Equal("sensor.meter_b_power", seen);
+    }
+
+    [Fact]
     public void The_generated_sample_model_loads()
     {
         if (Environment.GetEnvironmentVariable("COMPANION_GENERATED") is not { Length: > 0 } generated)

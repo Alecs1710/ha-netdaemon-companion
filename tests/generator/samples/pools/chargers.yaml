@@ -1,0 +1,5 @@
+id: chargers
+name: Chargers
+members_shape: smart_switch
+include:
+  - target: {pool_id: [laptop_plug]}

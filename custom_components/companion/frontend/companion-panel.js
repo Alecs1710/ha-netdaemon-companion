@@ -234,7 +234,21 @@ class CompanionPanel extends HTMLElement {
   connectedCallback() { if (this._ready) this._startTimer(); }
 
   ws(msg) { return this._hass.callWS(msg); }
-  async _loadPools() { try { this._pools = await this.ws({ type: "companion/list", kind: "pool" }); } catch { this._pools = []; } }
+  async _loadPools() {
+    try { this._pools = await this.ws({ type: "companion/list", kind: "pool" }); } catch { this._pools = []; }
+    try { this._shapes = await this.ws({ type: "companion/list", kind: "shape" }); } catch { this._shapes = []; }
+  }
+  _shape(id) { return (this._shapes || []).find((x) => x.id === id); }
+  // Pools an automation can run For each: a pool with a shape (runs for itself) or a collection (for each member).
+  _forEachOptions() {
+    return this._pools.filter((p) => !p.broken && (p.shape || p.members_shape) && this._shape(p.shape || p.members_shape))
+      .map((p) => ({ value: p.id, label: p.shape ? `${p.name} (a ${this._shape(p.shape).name})` : `Each in ${p.name} (pools of shape ${this._shape(p.members_shape).name})` }));
+  }
+  _slotsFor(poolId) {
+    const p = this._pools.find((x) => x.id === poolId);
+    const sh = p && this._shape(p.shape || p.members_shape);
+    return sh ? sh.slots : [];
+  }
   _live_(e) { this._live.add(e); return e; }
   _toast(message) { this.dispatchEvent(new CustomEvent("hass-notification", { detail: { message, duration: 6000 }, bubbles: true, composed: true })); }
 
@@ -264,6 +278,7 @@ class CompanionPanel extends HTMLElement {
       ...(ed.originalId ? [icon(MDI.run, "Run now (conditions still apply)", () => this._command("run", ed.originalId)), icon(MDI.stop, "Stop what it is doing now", () => this._command("stop", ed.originalId))] : []),
       icon(MDI.code, "Preview", () => this._preview("automation", ed.item)),
       ...(ed.originalId ? [icon(MDI.export, "Export", () => this._export("automation", ed.originalId)), icon(MDI.copy, "Duplicate", () => this._duplicate()), icon(MDI.delete, "Delete", () => this._delete("automation", ed.originalId, ed.item.name))] : [])];
+    if (ed?.kind === "shape") return ed.originalId ? [icon(MDI.export, "Export", () => this._export("shape", ed.originalId)), icon(MDI.delete, "Delete", () => this._delete("shape", ed.originalId, ed.item.name))] : [];
     if (ed?.kind === "bond") return ed.originalId ? [icon(MDI.delete, "Delete", () => this._delete("bond", ed.originalId, ed.item.name))] : [];
     if (ed?.kind === "pool") return ed.originalId ? [icon(MDI.export, "Export", () => this._export("pool", ed.originalId)), icon(MDI.delete, "Delete", () => this._delete("pool", ed.originalId, ed.item.name))] : [];
     if (this._tab === "automations" || this._tab === "pools") return [icon(MDI.import, "Import", () => this._importDialog())];
@@ -290,6 +305,7 @@ class CompanionPanel extends HTMLElement {
       if (this._editing?.kind === "automation") this._automationEditor(view);
       else if (this._editing?.kind === "pool") this._poolEditor(view);
       else if (this._editing?.kind === "bond") await this._bondEditor(view);
+      else if (this._editing?.kind === "shape") this._shapeEditor(view);
       else if (this._tab === "automations") await this._automationList(view);
       else if (this._tab === "pools") await this._poolList(view);
       else if (this._tab === "bonds") await this._bondList(view);
@@ -409,6 +425,7 @@ class CompanionPanel extends HTMLElement {
       ...(t.floor_id || []).map((id) => `${h.floors?.[id]?.name || id} (floor)`),
       ...(t.label_id || []).map((id) => `${this._labels?.[id]?.name || id} (label)`),
       ...(t.pool_id || []).map((id) => `${this._pools.find((p) => p.id === id)?.name || id} (pool)`),
+      ...(t.slot_id || []).map((id) => `its ${id}`),
     ];
     return parts.length ? (parts.length > 3 ? `${parts.slice(0, 3).join(", ")} +${parts.length - 3}` : parts.join(", ")) : "…";
   }
@@ -440,7 +457,9 @@ class CompanionPanel extends HTMLElement {
   }
   // A pool is what its "include" rows cover minus what its "exclude" rows cover.
   _resolvePool(pool, path = new Set()) {
-    const rows = (key) => new Set((pool[key] || []).flatMap((r) => this._resolveRow(r, path)));
+    const slots = Object.values(pool.slots || {}).filter(Boolean);
+    const slotRow = slots.length ? [{ target: { entity_id: slots.filter((v) => !v.startsWith("pool:")), pool_id: slots.filter((v) => v.startsWith("pool:")).map((v) => v.slice(5)) } }] : [];
+    const rows = (key) => new Set([...(key === "include" ? slotRow : []), ...(pool[key] || [])].flatMap((r) => this._resolveRow(r, path)));
     const left = rows("exclude");
     return [...rows("include")].filter((x) => !left.has(x)).sort();
   }
@@ -454,6 +473,7 @@ class CompanionPanel extends HTMLElement {
     const d = clone(step);
     const t = d.target || {};
     d.pools = t.pool_id || [];
+    d.slots = t.slot_id || [];
     d.target = cleanTarget(t);
     for (const k of ["for", "every", "seconds"]) if (d[k] != null && typeof d[k] !== "object") d[k] = asDuration(d[k]);
     return d;
@@ -462,7 +482,9 @@ class CompanionPanel extends HTMLElement {
     const s = clone(d);
     const t = cleanTarget(s.target);
     if (s.pools?.length) t.pool_id = s.pools;
+    if (s.slots?.length) t.slot_id = s.slots;
     delete s.pools;
+    delete s.slots;
     s.target = t;
     return s;
   }
@@ -470,7 +492,10 @@ class CompanionPanel extends HTMLElement {
   _stepSchema(key, step) {
     const type = { name: "type", label: "Type", required: true, selector: { select: { mode: "dropdown", options: Object.entries(TYPES[key]).map(([value, label]) => ({ value, label })) } } };
     const t = step.type;
-    const target = [{ name: "target", label: "Entities, areas, devices or labels", selector: { target: {} } },
+    const slotList = this._slotsFor(this._editing?.item?.for_each);
+    const target = [
+      ...(slotList.length ? [{ name: "slots", label: "Its slots (for each member)", selector: { select: { multiple: true, mode: "dropdown", options: slotList.map((x) => ({ value: x.name, label: x.label || x.name })) } } }] : []),
+      { name: "target", label: "Entities, areas, devices or labels", selector: { target: {} } },
       ...(this._pools.length ? [{ name: "pools", label: "Pools", selector: { select: { multiple: true, mode: "dropdown", options: this._poolOptions() } } }] : [])];
     const single = step.target?.entity_id?.length === 1 && !TARGET_KEYS.slice(1).some((k) => step.target[k]?.length) && !step.target.pool_id?.length ? step.target.entity_id[0] : null;
     const stateSel = single ? { state: { entity_id: single } } : { text: {} };
@@ -517,7 +542,7 @@ class CompanionPanel extends HTMLElement {
       const [domain, name] = (s.service || "").split(".");
       const human = (x) => (x || "").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
       const title = !s.service ? "Choose an action" : `${human(domain)}: ${this._hass.services?.[domain]?.[name]?.name || human(name)}`;
-      return `${title}${TARGET_KEYS.some((k) => s.target?.[k]?.length) || s.target?.pool_id?.length ? ` on ${tt}` : ""}`;
+      return `${title}${TARGET_KEYS.some((k) => s.target?.[k]?.length) || s.target?.pool_id?.length || s.target?.slot_id?.length ? ` on ${tt}` : ""}`;
     }
     if (t === "delay") return `Wait ${durationText(s.seconds) || "…"}`;
     const n = (x) => `${(x || []).length} step${(x || []).length === 1 ? "" : "s"}`;
@@ -591,10 +616,14 @@ class CompanionPanel extends HTMLElement {
         { value: "single", label: "Ignore the new trigger" }, { value: "restart", label: "Stop the running one and start again" },
         { value: "queued", label: "Run after the running one ends" }, { value: "parallel", label: "Run both at the same time" }] } } },
       { name: "dry_run", label: "Dry run", helper: "Only show in the Timeline what it would do; nothing is changed.", selector: { boolean: {} } },
-    ], { name: a.name, id: a.id, mode: a.mode || "single", dry_run: !!a.dry_run }, (v) => {
+      { name: "for_each", label: "For each (optional)", helper: this._forEachOptions().length ? "Run this automation once for each member of a collection (or for a pool with a shape), and use its slots in targets and run.Slot(\"name\") in C#. A new member is covered on the next apply." : "Needs a pool with a shape, or a collection (see Pools).", selector: { select: { mode: "dropdown", options: [{ value: "", label: "No: a normal automation" }, ...this._forEachOptions()] } } },
+    ], { name: a.name, id: a.id, mode: a.mode || "single", dry_run: !!a.dry_run, for_each: a.for_each || "" }, (v) => {
       if (!ed.originalId && v.name !== a.name && (!a.id || a.id === slug(a.name))) v = { ...v, id: slug(v.name) };
+      const redraw = (v.for_each || "") !== (a.for_each || "");
       Object.assign(a, v);
-      details.data = { name: a.name, id: a.id, mode: a.mode, dry_run: a.dry_run };
+      if (!a.for_each) delete a.for_each;
+      details.data = { name: a.name, id: a.id, mode: a.mode, dry_run: a.dry_run, for_each: a.for_each || "" };
+      if (redraw) this._renderBody();
     });
     view.replaceChildren(
       ...ed.problems.map((p) => this._alert("error", p)),
@@ -689,13 +718,19 @@ class CompanionPanel extends HTMLElement {
       const v = ev.detail.value || {};
       sc.value = v;
       s.service = v.action || v.service || "";
-      const pools = s.target.pool_id;
+      const pools = s.target.pool_id, slotIds = s.target.slot_id;
       s.target = cleanTarget(v.target);
       if (pools?.length) s.target.pool_id = pools;
+      if (slotIds?.length) s.target.slot_id = slotIds;
       s.data = v.data && Object.keys(v.data).length ? v.data : undefined;
       onChange();
     });
     out.push(sc);
+    const slotList = this._slotsFor(this._editing?.item?.for_each);
+    if (slotList.length) {
+      out.push(this._form([{ name: "slots", label: "On its slots (for each member)", selector: { select: { multiple: true, mode: "dropdown", options: slotList.map((x) => ({ value: x.name, label: x.label || x.name })) } } }],
+        { slots: s.target.slot_id || [] }, (v) => { if (v.slots?.length) s.target.slot_id = v.slots; else delete s.target.slot_id; onChange(); }));
+    }
     if (this._pools.length) {
       out.push(this._form([{ name: "pools", label: "Also on these pools", helper: "Only the entities of the action's own kind are used: light.turn_off on a pool only turns off its lights.", selector: { select: { multiple: true, mode: "dropdown", options: this._poolOptions() } } }],
         { pools: s.target.pool_id || [] }, (v) => { if (v.pools?.length) s.target.pool_id = v.pools; else delete s.target.pool_id; onChange(); }));
@@ -717,7 +752,7 @@ class CompanionPanel extends HTMLElement {
     }
     const r = await this.ws({ type: "companion/save", kind: ed.kind, item: ed.item, original_id: ed.originalId });
     if (!r.ok) { ed.problems = r.problems || ["Could not save."]; this._renderBody(); this._body.scrollIntoView({ behavior: "smooth" }); return; }
-    if (ed.kind === "pool") await this._loadPools();
+    if (ed.kind === "pool" || ed.kind === "shape") await this._loadPools();
     // Stay in the editor, as it is (open steps, scroll position); it is now the saved item.
     const wasNew = !ed.originalId;
     ed.originalId = r.item.id;
@@ -743,7 +778,7 @@ class CompanionPanel extends HTMLElement {
           const r = kind === "bond" ? await this.ws({ type: "companion/bonds/delete", bond_id: id }) : await this.ws({ type: "companion/delete", kind, item_id: id });
           this._closeModal();
           if (!r.ok) { this._toast((r.problems || []).join(" ")); return; }
-          if (kind === "pool") await this._loadPools();
+          if (kind === "pool" || kind === "shape") await this._loadPools();
           this._toast(`Deleted “${name}”.${r.pending?.length ? " Apply the pending changes to stop it in NetDaemon." : ""}`);
           this._editing = null; this._render();
         } }, "Delete")));
@@ -808,12 +843,64 @@ class CompanionPanel extends HTMLElement {
       const ids = p.broken ? [] : this._resolvePool(p, new Set([p.id]));
       const parents = (p.member_of || []).map((id) => this._pools.find((x) => x.id === id)?.name || id);
       return this._item({ icon: MDI.pool, head: p.name, onclick: () => this._open("pool", p.id),
-        sub: p.broken || `${ids.length} entit${ids.length === 1 ? "y" : "ies"}${(p.exclude || []).length ? " · with exceptions" : ""}${parents.length ? ` · in ${parents.join(", ")}` : ""}` });
+        sub: p.broken || `${p.shape ? `a ${this._shape(p.shape)?.name || p.shape} · ` : ""}${p.members_shape ? `collection of ${this._shape(p.members_shape)?.name || p.members_shape} pools · ` : ""}${ids.length} entit${ids.length === 1 ? "y" : "ies"}${(p.exclude || []).length ? " · with exceptions" : ""}${parents.length ? ` · in ${parents.join(", ")}` : ""}` });
     });
+    const shapeItems = (this._shapes || []).map((x) => this._item({ icon: MDI.pool, head: x.name, onclick: () => this._open("shape", x.id),
+      sub: x.broken || `${x.slots.length} slot${x.slots.length === 1 ? "" : "s"}: ${x.slots.map((sl) => sl.label || sl.name).join(", ")}${x.problems?.length ? ` · ${x.problems.length} problem(s)` : ""}` }));
     view.replaceChildren(el("ha-card", {},
       el("div", { class: "card-header" }, el("h2", { text: "Pools" })),
       el("p", { class: "intro", text: "A pool is a reusable list of entities: pick entities, devices, areas, floors, labels and other pools. It stays up to date (a new light in an area is in the pool right away), and a pool can be inside other pools. Use pools in triggers, conditions, actions and C#." }),
-      items.length ? el("div", { class: "list" }, items) : el("div", { class: "empty", text: "No pools yet. Create one with “New pool”." })));
+      items.length ? el("div", { class: "list" }, items) : el("div", { class: "empty", text: "No pools yet. Create one with “New pool”." })),
+      el("ha-card", {},
+        el("div", { class: "card-header" }, el("h2", { text: "Shapes" }),
+          el("ha-button", { appearance: "plain", onclick: () => this._newShape() }, el("ha-svg-icon", { slot: "start", ".path": MDI.plus }), "New shape")),
+        el("p", { class: "intro", text: "A shape is a blueprint for pools: named slots like “switch: a switch” and “power: a power sensor”, or a slot that holds a pool of another shape. A pool with a shape fills its slots (from one device or several). A collection holds only pools of one shape, and an automation can run for each of them." }),
+        shapeItems.length ? el("div", { class: "list" }, shapeItems) : el("div", { class: "empty", text: "No shapes yet." })));
+  }
+  _newShape() { this._editing = { kind: "shape", originalId: null, problems: [], item: { name: "", id: "", slots: [{ name: "", label: "", required: true }] } }; this._render(); }
+
+  _shapeEditor(view) {
+    const ed = this._editing, sh = ed.item;
+    const domains = [...new Set(Object.keys(this._hass.states).map((id) => id.split(".")[0]))].sort().map((d) => ({ value: d, label: d }));
+    const classes = [...new Set(Object.values(this._hass.states).map((x) => x.attributes?.device_class).filter(Boolean))].sort().map((d) => ({ value: d, label: d }));
+    const shapes = (this._shapes || []).filter((x) => x.id !== ed.originalId).map((x) => ({ value: x.id, label: x.name }));
+    const details = this._form([
+      { name: "name", label: "Name", required: true, selector: { text: {} } },
+      { name: "id", label: "Id", selector: { text: {} } },
+    ], { name: sh.name, id: sh.id }, (v) => {
+      if (!ed.originalId && v.name !== sh.name && (!sh.id || sh.id === slug(sh.name))) v = { ...v, id: slug(v.name) };
+      sh.name = v.name; sh.id = v.id; details.data = v;
+    });
+    const box = el("div", { class: "rows" });
+    const draw = () => box.replaceChildren(...sh.slots.map((slot, i) => {
+      const kind = slot.shape ? "pool" : "entity";
+      const f = this._form([
+        { type: "grid", name: "", schema: [
+          { name: "name", label: "Name (used in automations and C#)", required: true, selector: { text: {} } },
+          { name: "label", label: "Label", selector: { text: {} } }] },
+        { name: "kind", label: "Holds", required: true, selector: { select: { mode: "dropdown", options: [{ value: "entity", label: "One entity" }, ...(shapes.length ? [{ value: "pool", label: "A pool of another shape" }] : [])] } } },
+        ...(kind === "pool" ? [{ name: "shape", label: "Of shape", required: true, selector: { select: { mode: "dropdown", options: shapes } } }] : [
+          { name: "domain", label: "Of kind (optional)", selector: { select: { multiple: true, custom_value: true, mode: "dropdown", options: domains } } },
+          { name: "device_class", label: "Device class (optional)", helper: "E.g. power, energy, battery, motion.", selector: { select: { multiple: true, custom_value: true, mode: "dropdown", options: classes } } }]),
+        { name: "required", label: "Required", selector: { boolean: {} } },
+      ], { ...slot, kind, required: slot.required !== false }, (v) => {
+        const redraw = v.kind !== kind;
+        const next = { name: slug(v.name || "").slice(0, 60) || v.name, label: v.label, required: v.required };
+        if (v.kind === "pool") next.shape = v.shape || shapes[0]?.value; else { if (v.domain?.length) next.domain = v.domain; if (v.device_class?.length) next.device_class = v.device_class; }
+        sh.slots[i] = next;
+        if (redraw) draw(); else f.data = { ...next, kind: v.kind };
+      });
+      return el("div", { class: "row-box" }, el("div", { class: "row-head" }, el("span", { class: "row-title", text: slot.label || slot.name || `Slot ${i + 1}` }),
+        el("ha-icon-button", { ".path": MDI.delete, ".label": "Remove slot", title: "Remove slot", onclick: () => { sh.slots.splice(i, 1); draw(); } })), f);
+    }));
+    draw();
+    view.replaceChildren(
+      ...ed.problems.map((x) => this._alert("error", x)),
+      el("ha-card", {}, el("div", { class: "card-header" }, ed.titleEl = el("h2", { text: ed.originalId ? sh.name || "Shape" : "New shape" })), el("div", { class: "card-content" }, details)),
+      el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Slots" })),
+        el("p", { class: "intro", text: "What a pool of this shape is made of. Automations that run for each member use these names: “its power”, or run.Slot(\"power\") in C#." }),
+        el("div", { class: "card-content" }, box,
+          el("ha-button", { class: "add", appearance: "filled", variant: "neutral", size: "small", onclick: () => { sh.slots.push({ name: "", label: "", required: true }); draw(); } }, el("ha-svg-icon", { slot: "start", ".path": MDI.plus }), "Add slot"))));
   }
   _newPool() { this._editing = { kind: "pool", originalId: null, problems: [], item: { name: "", id: "", include: [], exclude: [], member_of: [] } }; this._render(); }
 
@@ -864,10 +951,47 @@ class CompanionPanel extends HTMLElement {
         excPools.length || !others().length ? null : el("ha-button", { appearance: "plain", size: "small", onclick: (e) => { e.currentTarget.replaceWith(leaveOut); } }, el("ha-svg-icon", { slot: "start", ".path": MDI.plus }), "Leave out pools"),
         excPools.length ? leaveOut : null,
         kept.length ? el("p", { class: "hint", text: `Also kept from an earlier version: ${kept.map((r) => `${this._targetText(r.target)} (only ${r.only.join(", ")})`).join("; ")}.` }) : null));
+    // Shape: what this pool is (its slots), or a collection of pools of one shape.
+    const shapeOpts = (this._shapes || []).filter((x) => !x.broken).map((x) => ({ value: x.id, label: x.name }));
+    const kindForm = this._form([
+      { name: "kind", label: "This pool is", required: true, selector: { select: { mode: "dropdown", options: [
+        { value: "plain", label: "A plain pool" }, ...(shapeOpts.length ? [{ value: "shape", label: "A pool with a shape (fills its slots)" }, { value: "collection", label: "A collection (holds pools of one shape)" }] : [])] } } },
+      ...(p.shape || p.members_shape ? [{ name: "which", label: "Shape", required: true, selector: { select: { mode: "dropdown", options: shapeOpts } } }] : []),
+    ], { kind: p.shape ? "shape" : p.members_shape ? "collection" : "plain", which: p.shape || p.members_shape || "" }, (v) => {
+      const which = v.which || shapeOpts[0]?.value;
+      delete p.shape; delete p.members_shape;
+      if (v.kind === "shape") { p.shape = which; p.slots = p.slots || {}; } else if (v.kind === "collection") p.members_shape = which;
+      this._renderBody();
+    });
+    let slotCard = null;
+    const shape = p.shape && this._shape(p.shape);
+    if (shape) {
+      p.slots = p.slots || {};
+      const schema = shape.slots.map((sl) => sl.shape
+        ? { name: sl.name, label: `${sl.label || sl.name} (a ${this._shape(sl.shape)?.name || sl.shape})`, required: sl.required !== false, selector: { select: { mode: "dropdown", options: this._pools.filter((x) => x.shape === sl.shape && !self().has(x.id)).map((x) => ({ value: `pool:${x.id}`, label: x.name })) } } }
+        : { name: sl.name, label: sl.label || sl.name, required: sl.required !== false, selector: { entity: { ...(sl.domain ? { domain: sl.domain } : {}), ...(sl.device_class ? { device_class: sl.device_class } : {}) } } });
+      const slotForm = this._form(schema, { ...p.slots }, (v) => { p.slots = Object.fromEntries(Object.entries(v).filter(([, x]) => x)); slotForm.data = v; drawResult(); });
+      // Fill entity slots from one device: the first matching entity of each slot.
+      const fill = this._form([{ name: "device", label: "Fill from a device (optional)", selector: { device: {} } }], {}, (v) => {
+        if (!v.device) return;
+        const ents = Object.values(this._hass.entities || {}).filter((e) => e.device_id === v.device && !e.entity_category && !e.hidden).map((e) => e.entity_id);
+        for (const sl of shape.slots) {
+          if (sl.shape) continue;
+          const hit = ents.find((id) => (!sl.domain || sl.domain.includes(id.split(".")[0])) && (!sl.device_class || sl.device_class.includes(this._hass.states[id]?.attributes?.device_class)));
+          if (hit) p.slots[sl.name] = hit;
+        }
+        this._renderBody();
+      });
+      slotCard = el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: `Slots of ${shape.name}` })),
+        el("p", { class: "intro", text: "Pick an entity for each slot. They can come from different devices (a plug's switch and another meter's power)." }),
+        el("div", { class: "card-content" }, fill, slotForm));
+    }
     drawResult();
     view.replaceChildren(
       ...ed.problems.map((x) => this._alert("error", x)),
-      el("ha-card", {}, el("div", { class: "card-header" }, ed.titleEl = el("h2", { text: ed.originalId ? p.name || "Pool" : "New pool" })), el("div", { class: "card-content" }, details)),
+      el("ha-card", {}, el("div", { class: "card-header" }, ed.titleEl = el("h2", { text: ed.originalId ? p.name || "Pool" : "New pool" })), el("div", { class: "card-content" }, details, kindForm)),
+      ...(slotCard ? [slotCard] : []),
+      ...(p.members_shape ? [el("ha-alert", { "alert-type": "info" }, `A collection holds only pools of shape ${this._shape(p.members_shape)?.name || p.members_shape}: add them under Pools below.`)] : []),
       containsCard,
       el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "In this pool right now" })), result));
   }

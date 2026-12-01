@@ -1,0 +1,11 @@
+id: charge_until_full
+name: Charge until full
+for_each: chargers
+mode: restart
+triggers:
+  - {type: number, target: {slot_id: [power]}, below: 5, for: 600}
+conditions:
+  - {type: code, label: Really low, code: "run.SlotNumber(\"power\") is < 5"}
+actions:
+  - {type: service, service: switch.turn_off, target: {slot_id: [switch]}}
+  - {type: code, label: Say which, code: "run.Trace.Note(null, $\"{run.Slot(\"switch\")} is done charging\");"}

@@ -154,6 +154,54 @@ class StoreTests(unittest.TestCase):
         self.assertEqual([{"what": "Renamed", "change": "changed", "restart": False}], self.store.pending())
         self.assertFalse(self.store.needs_restart(self.store.deploy("apply").changed))
 
+    def test_shapes_collections_and_automations_for_each(self):
+        shape = {"id": "smart_switch", "name": "Smart switch", "slots": [
+            {"name": "switch", "domain": ["switch"]}, {"name": "power", "domain": ["sensor"], "device_class": ["power"]},
+            {"name": "energy", "domain": ["sensor"], "required": False}]}
+        self.assertEqual([], self.store.save("shape", shape)[0])
+        laptop = {"id": "laptop", "name": "Laptop plug", "shape": "smart_switch", "slots": {"switch": "switch.plug_a", "power": "sensor.meter_b_power"}}
+        phone = {"id": "phone", "name": "Phone plug", "shape": "smart_switch", "slots": {"switch": "switch.plug_c", "power": "sensor.plug_c_power"}}
+        self.assertEqual([], self.store.save("pool", laptop)[0])
+        self.assertEqual([], self.store.save("pool", phone)[0])
+        self.assertIn("Fill the slot 'power'.", self.store.save("pool", {**phone, "id": "x", "slots": {"switch": "switch.y"}})[0])
+        self.assertIn("Slot 'switch': light.y is not a switch.", self.store.save("pool", {**phone, "id": "x", "slots": {"switch": "light.y", "power": "sensor.p"}})[0])
+        chargers = {"id": "chargers", "name": "Chargers", "members_shape": "smart_switch", "include": [{"target": {"pool_id": ["laptop", "phone"]}}]}
+        self.assertEqual([], self.store.save("pool", chargers)[0])
+        self.assertIn("'living_lights' is not a pool of shape smart_switch, so it cannot be in this collection.",
+                      self.store.save("pool", POOL)[0] or self.store.save("pool", {**chargers, "include": [{"target": {"pool_id": ["laptop", "living_lights"]}}]}, original_id="chargers")[0])
+        auto = {"id": "charge", "name": "Charge until full", "for_each": "chargers",
+                "triggers": [{"type": "number", "target": {"slot_id": ["power"]}, "below": 5, "for": 600}],
+                "actions": [{"type": "service", "service": "switch.turn_off", "target": {"slot_id": ["switch"]}},
+                            {"type": "code", "code": "run.Trace.Note(null, run.Slot(\"power\"));"}]}
+        self.assertEqual([], self.store.save("automation", auto)[0])
+        self.assertIn("Trigger 1: there is no slot 'volts' in the shape it runs for.",
+                      self.store.save("automation", {**auto, "id": "bad", "triggers": [{"type": "number", "target": {"slot_id": ["volts"]}, "below": 5}]})[0])
+        self.assertIn("Action 1: slots (like 'switch') only work in an automation that runs For each.",
+                      self.store.save("automation", {**auto, "id": "bad", "for_each": None})[0])
+        self.assertIn("Charge until full", self.store.pool_users("chargers"))
+        self.store.deploy("apply")
+        model = json.loads(self.store.model_file.read_text())
+        runs = {a["id"]: a for a in model["automations"]}
+        self.assertEqual({"charge__laptop", "charge__phone"}, set(runs))
+        self.assertEqual("Charge until full · Laptop plug", runs["charge__laptop"]["name"])
+        self.assertEqual({"entity_id": ["sensor.meter_b_power"]}, runs["charge__laptop"]["triggers"][0]["target"])
+        self.assertEqual({"entity_id": ["switch.plug_c"]}, runs["charge__phone"]["actions"][0]["target"])
+        self.assertEqual("sensor.plug_c_power", runs["charge__phone"]["slots"]["power"])
+        self.assertEqual({"entity_id": ["switch.plug_a", "sensor.meter_b_power"]}, next(p for p in model["pools"] if p["id"] == "laptop")["include"][0])
+        # A new member is one more automation on the next apply (no restart: no new C#).
+        self.store.save("pool", {**phone, "id": "tablet", "name": "Tablet plug"})
+        self.store.save("pool", {**chargers, "include": [{"target": {"pool_id": ["laptop", "phone", "tablet"]}}]}, original_id="chargers")
+        self.assertIn({"what": "Charge until full · Tablet plug", "change": "added", "restart": False}, self.store.pending())
+        # Exports carry the shape and the pools, and import elsewhere.
+        text = self.store.export_text("automation", "charge")
+        other = store_module.Store(pathlib.Path(self.tmp.name) / "other", RUNTIME)
+        other.ensure_folders()
+        imported, problems = other.import_text(text)
+        self.assertEqual([], problems)
+        self.assertEqual("shape Smart switch", imported[0])
+        self.assertIn("automation Charge until full", imported)
+        self.assertIn("'smart_switch' is used by", self.store.delete("shape", "smart_switch")[0])
+
     def test_deploy_reports_problems_instead_of_generating(self):
         (self.store.automations / "broken.yaml").write_text("name: Broken\ntriggers: []\nactions: []\n")
         result = self.store.deploy("test")

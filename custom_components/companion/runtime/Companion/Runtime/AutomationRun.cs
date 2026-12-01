@@ -25,6 +25,15 @@ public sealed class AutomationRun : IDisposable
     public TraceRun Trace { get; }
     public bool DryRun { get; }
 
+    /// <summary>For an automation that runs For each: the member's slots (name to entity id, or "pool:id").</summary>
+    public IReadOnlyDictionary<string, string> Slots { get; internal set; } = new Dictionary<string, string>();
+
+    /// <summary>A slot of the member this run is for, e.g. <c>run.Slot("power")</c> → "sensor.plug_power"; null if unset.</summary>
+    public string? Slot(string name) => Slots.TryGetValue(name, out var v) ? v : null;
+
+    /// <summary>The number state of a slot's entity, e.g. <c>run.SlotNumber("power")</c>.</summary>
+    public double? SlotNumber(string name) => Slot(name) is { } id ? Number(id) : null;
+
     /// <summary>Cancelled when the run is stopped (kill switch, Stop button, restart mode).</summary>
     public CancellationToken Token => _stop.Token;
 

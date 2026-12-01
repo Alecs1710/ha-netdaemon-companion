@@ -61,6 +61,7 @@ class Store:
         self.base = base
         self.automations = base / "automations"
         self.pools = base / "pools"
+        self.shapes = base / "shapes"
         self.netdaemon = base / "netdaemon"
         self.runtime = self.netdaemon / "runtime"
         self.generated = self.netdaemon / "automations"
@@ -69,7 +70,7 @@ class Store:
         self.problems: dict[str, list[str]] = {}
 
     def ensure_folders(self) -> None:
-        for folder in (self.automations, self.pools, self.runtime, self.generated, self.traces):
+        for folder in (self.automations, self.pools, self.shapes, self.runtime, self.generated, self.traces):
             folder.mkdir(parents=True, exist_ok=True)
 
     # ------------------------------------------------------------ YAML files
@@ -125,13 +126,48 @@ class Store:
             })
         return out
 
+    def _folder(self, kind: str) -> pathlib.Path:
+        return {"automation": self.automations, "pool": self.pools, "shape": self.shapes}[kind]
+
+    @staticmethod
+    def _normalize(kind: str, data: dict) -> dict:
+        return {"automation": generator.normalize, "pool": generator.normalize_pool, "shape": generator.normalize_shape}[kind](data)
+
+    def list_shapes(self) -> list[dict]:
+        out = []
+        for path in sorted(self.shapes.glob("*.yaml")):
+            try:
+                d = generator.normalize_shape(self._read(path))
+                d["problems"] = generator.validate_shape(d, self.shape_ids())
+                out.append(d)
+            except (OSError, ValueError, yaml.YAMLError) as e:
+                out.append({"id": path.stem, "name": path.stem, "slots": [], "broken": f"Cannot read {path.name}: {e}"})
+        return out
+
+    def shape_ids(self) -> set[str]:
+        return {p.stem for p in self.shapes.glob("*.yaml")}
+
+    def _shapes_map(self) -> dict[str, dict]:
+        return {s["id"]: s for s in self.list_shapes() if not s.get("broken")}
+
+    def _pool_shapes(self) -> dict[str, str | None]:
+        return {p["id"]: p.get("shape") for p in self.list_pools(with_parents=False) if not p.get("broken")}
+
+    def slots_of(self) -> dict[str, list[str]]:
+        """Pools an automation can run For each, with the slot names it can use."""
+        shapes = self._shapes_map()
+        out = {}
+        for p in self.list_pools(with_parents=False):
+            shape = shapes.get(p.get("shape") or p.get("members_shape") or "")
+            if shape and not p.get("broken"):
+                out[p["id"]] = generator.slot_names(shape)
+        return out
+
     def get(self, kind: str, item_id: str) -> dict:
-        folder = self.automations if kind == "automation" else self.pools
-        data = self._read(self._path(folder, item_id))
-        return generator.normalize(data) if kind == "automation" else generator.normalize_pool(data)
+        return self._normalize(kind, self._read(self._path(self._folder(kind), item_id)))
 
     def exists(self, kind: str, item_id: str) -> bool:
-        folder = self.automations if kind == "automation" else self.pools
+        folder = self._folder(kind)
         try:
             return self._path(folder, item_id).exists()
         except ValueError:
@@ -148,11 +184,15 @@ class Store:
             member_of = [str(x) for x in defn.pop("member_of") or []]
         if kind == "automation":
             d = generator.normalize(defn)
-            problems = generator.validate(d, self.pool_ids())
+            problems = generator.validate(d, self.pool_ids(), self.slots_of())
             folder = self.automations
+        elif kind == "shape":
+            d = generator.normalize_shape(defn)
+            problems = generator.validate_shape(d, self.shape_ids() | {d["id"]})
+            folder = self.shapes
         else:
             d = generator.normalize_pool(defn)
-            problems = generator.validate_pool(d, self.pool_ids() | {d["id"]})
+            problems = generator.validate_pool(d, self.pool_ids() | {d["id"]}, self._shapes_map(), self._pool_shapes() | {d["id"]: d.get("shape")})
             folder = self.pools
         if not problems and (original_id != d["id"]) and self.exists(kind, d["id"]):
             problems = [f"Something with the id '{d['id']}' already exists. Choose another name or id."]
@@ -267,7 +307,12 @@ class Store:
             users = self.pool_users(item_id)
             if users:
                 return [f"'{item_id}' is used by: {', '.join(users)}. Remove it there first."]
-        folder = self.automations if kind == "automation" else self.pools
+        if kind == "shape":
+            users = [f"pool {p['name']}" for p in self.list_pools(with_parents=False) if item_id in (p.get("shape"), p.get("members_shape"))]
+            users += [f"shape {x['name']}" for x in self.list_shapes() if x["id"] != item_id and any(sl.get("shape") == item_id for sl in x["slots"])]
+            if users:
+                return [f"'{item_id}' is used by: {', '.join(users)}. Remove it there first."]
+        folder = self._folder(kind)
         self._path(folder, item_id).unlink(missing_ok=True)
         return []
 
@@ -281,7 +326,7 @@ class Store:
                 d = generator.normalize(self._read(path))
             except (OSError, ValueError, yaml.YAMLError):
                 continue
-            if any(pool_id in (s.get("target") or {}).get("pool_id", []) for s in generator.walk_steps(d)):
+            if d.get("for_each") == pool_id or any(pool_id in (s.get("target") or {}).get("pool_id", []) for s in generator.walk_steps(d)):
                 users.append(d["name"])
         return users
 
@@ -295,12 +340,22 @@ class Store:
         items: list = []
         for doc in data:
             items.extend(doc if isinstance(doc, list) else [doc])
-        pools = [i for i in items if isinstance(i, dict) and ("include" in i or "target" in i) and "triggers" not in i]
-        automations = [i for i in items if isinstance(i, dict) and i not in pools]
+        shapes = [i for i in items if isinstance(i, dict) and isinstance(i.get("slots"), list) and "triggers" not in i]
+        pools = [i for i in items if isinstance(i, dict) and i not in shapes and ("include" in i or "target" in i or "shape" in i) and "triggers" not in i]
+        automations = [i for i in items if isinstance(i, dict) and i not in pools and i not in shapes]
         imported, problems = [], []
+        for item in shapes:  # shapes first: pools use them. An existing shape with the same id is kept.
+            d = generator.normalize_shape(item)
+            if self.exists("shape", d["id"]):
+                continue
+            errs, saved = self.save("shape", d)
+            problems.extend(f"{d['name'] or 'shape'}: {e}" for e in errs)
+            if not errs:
+                imported.append(f"shape {saved['name']}")
         if any(not isinstance(i, dict) for i in items if i is not None):
             problems.append("Part of the file is not an automation or pool.")
 
+        pools = self._dependency_order(pools)
         # Pools first, because automations may use them. An identical pool that already exists is reused;
         # a different one with the same id gets a new id, and the imported automations follow the rename.
         renamed: dict[str, str] = {}
@@ -337,6 +392,23 @@ class Store:
                 imported.append(f"automation {saved['name']}")
         return imported, problems
 
+    @staticmethod
+    def _dependency_order(pools: list) -> list:
+        """Pools ordered so that each comes after the pools it uses (loops keep their file order)."""
+        by_id = {generator.normalize_pool(p)["id"]: p for p in pools}
+        out, seen = [], set()
+
+        def visit(pid, stack=()):
+            if pid in seen or pid not in by_id or pid in stack:
+                return
+            for ref in generator.pool_references(generator.normalize_pool(by_id[pid])):
+                visit(ref, (*stack, pid))
+            seen.add(pid)
+            out.append(by_id[pid])
+        for pid in by_id:
+            visit(pid)
+        return out
+
     def _free_id(self, kind: str, base: str) -> str:
         candidate, n = base, 2
         while self.exists(kind, candidate):
@@ -354,18 +426,46 @@ class Store:
         """YAML of one automation or pool; an automation's pools are included so it imports anywhere."""
         d = self.get(kind, item_id)
         docs = [d]
+        pools = []
         if kind == "automation" and with_pools:
             for pool_id in self._pools_used(d):
                 try:
-                    docs.insert(0, self.get("pool", pool_id))
+                    pools.append(self.get("pool", pool_id))
                 except (OSError, ValueError, yaml.YAMLError):
                     pass
+        elif kind == "pool":
+            pools = [d]
+        shape_ids: list[str] = []
+
+        def add_shape(sid):
+            if sid and sid not in shape_ids:
+                shape_ids.append(sid)
+                try:
+                    for sl in self.get("shape", sid)["slots"]:
+                        add_shape(sl.get("shape"))
+                except (OSError, ValueError, yaml.YAMLError):
+                    pass
+        for p in pools:
+            add_shape(p.get("shape"))
+            add_shape(p.get("members_shape"))
+        shapes = []
+        for sid in shape_ids:
+            try:
+                shapes.append(self.get("shape", sid))
+            except (OSError, ValueError, yaml.YAMLError):
+                pass
+        if kind == "automation":
+            docs = shapes + pools + docs
+        elif kind == "pool":
+            docs = shapes + docs
         return "\n---\n".join(self.dump(x) for x in docs)
 
     def _pools_used(self, d: dict, seen: set | None = None) -> list[str]:
         seen = seen if seen is not None else set()
         if "triggers" in d:
             refs = [p for s in generator.walk_steps(d) for p in (s.get("target") or {}).get("pool_id", [])]
+            if d.get("for_each"):
+                refs.insert(0, d["for_each"])
         else:
             refs = generator.pool_references(d)
         for pid in refs:
@@ -423,14 +523,17 @@ class Store:
             else:
                 pools.append(p)
         pool_ids = {p["id"] for p in pools}
+        shapes = self._shapes_map()
+        pool_shapes = {p["id"]: p.get("shape") for p in pools}
         valid_pools = []
         for p in pools:
-            errs = generator.validate_pool(p, pool_ids)
+            errs = generator.validate_pool(p, pool_ids, shapes, pool_shapes)
             if errs:
                 problems[f"pool:{p['id']}"] = errs
             else:
                 valid_pools.append(p)
         valid_ids = {p["id"] for p in valid_pools}
+        slots_of = {k: v for k, v in self.slots_of().items() if k in valid_ids}
         automations = []
         for path in sorted(self.automations.glob("*.yaml")):
             try:
@@ -438,7 +541,7 @@ class Store:
             except (OSError, ValueError, yaml.YAMLError) as e:
                 problems[path.stem] = [f"Cannot read {path.name}: {e}"]
                 continue
-            errs = generator.validate(d, valid_ids)
+            errs = generator.validate(d, valid_ids, slots_of)
             if errs:
                 problems[d["id"]] = errs
             else:

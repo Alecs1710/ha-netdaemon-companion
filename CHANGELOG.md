@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.0
+
+- **Shapes:** blueprints for pools. A shape has named slots, like "switch: a switch" and "power: a power sensor" (optionally of some device classes), or a slot that holds a pool of another shape.
+- **Pools with a shape** fill its slots, from one device or several (a plug's switch with another meter's power). **Fill from a device** picks matching entities for you.
+- **Collections:** pools that hold only pools of one shape.
+- **For each:** an automation can run once for each member of a collection (or for one shaped pool) and use the member's slots in triggers, conditions and actions ("its power"), and `run.Slot("power")` / `run.SlotNumber("power")` in C#. A new member is covered on the next apply, without a restart; each member is traced as "Automation · Member".
+- Export includes the shapes a pool or automation needs; import brings them in first, and pools in the right order.
+
 ## 2.1.0
 
 - **Bonds:** live groups of lights (or switches) that change together. Change any member, or the bond's own light (`light.companion_bond_…`), and the others follow.

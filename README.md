@@ -49,6 +49,9 @@ Companion add-on and remove this repository from the add-on store's repositories
   - An action on a pool only reaches entities of its own kind: `light.turn_off` on a pool only turns off
     its lights.
   - In C#, use `Pools.Entities("id")` or `run.Pool("id")`.
+- **Shapes and collections:** a shape is a blueprint for pools (named slots such as switch and power).
+  A pool with a shape fills the slots; a collection holds pools of one shape. An automation can run **for
+  each** member and use its slots ("its power", `run.Slot("power")` in C#).
 - **Bonds:** live groups of lights (or switches) that change together, all at once, as a wave, at random
   moments, or independently. Lights join and leave on the go (and go back to how they were when they
   leave). Effects such as Fireplace run across the bond. A change made by hand can be applied to all, kept,
@@ -74,6 +77,7 @@ Companion add-on and remove this repository from the add-on store's repositories
 | `netdaemon/runtime/` | The C# runtime shipped with Companion, copied here when you apply. |
 | `netdaemon/model.json` | Your automations and pools as NetDaemon runs them; reloaded live. Don't edit it. |
 | `netdaemon/automations/Code.cs` | Your C# blocks, compiled by NetDaemon. Don't edit it. |
+| `shapes/*.yaml` | Your shapes (pool blueprints). |
 | `bonds/*.yaml` | Your bonds' settings (who is in them and their saved states are kept by Home Assistant). |
 | `traces/*.jsonl`, `manifest.json` | What ran and why (kept 14 days), and the map. |
 
