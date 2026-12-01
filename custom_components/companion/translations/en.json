@@ -9,5 +9,45 @@
     "abort": {
       "single_instance_allowed": "Companion is already set up."
     }
+  },
+  "services": {
+    "bond_join": {
+      "name": "Join a bond",
+      "description": "Add lights or switches to a bond. Their state is saved and they take on the bond's look.",
+      "fields": {
+        "bond_id": {
+          "name": "Bond",
+          "description": "The bond's id."
+        },
+        "entity_id": {
+          "name": "Entities",
+          "description": "Lights or switches to add."
+        }
+      }
+    },
+    "bond_leave": {
+      "name": "Leave a bond",
+      "description": "Take lights or switches out of their bond.",
+      "fields": {
+        "entity_id": {
+          "name": "Entities",
+          "description": "Lights or switches to take out."
+        },
+        "restore": {
+          "name": "Restore",
+          "description": "Put them back the way they were before joining."
+        }
+      }
+    },
+    "bond_dissolve": {
+      "name": "Dissolve a bond",
+      "description": "Take every member out of a bond and restore them; the bond itself stays.",
+      "fields": {
+        "bond_id": {
+          "name": "Bond",
+          "description": "The bond's id."
+        }
+      }
+    }
   }
 }

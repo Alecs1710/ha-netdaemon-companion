@@ -27,11 +27,12 @@ const MDI = {
   floor: "M12,3L2,12H5V20H19V12H22L12,3M10,8H14V18H12V10H10V8Z",
   label: "M17.63,5.84C17.27,5.33 16.67,5 16,5H5A2,2 0 0,0 3,7V17A2,2 0 0,0 5,19H16C16.67,19 17.27,18.66 17.63,18.15L22,12L17.63,5.84Z",
   stop: "M18,18H6V6H18V18Z",
+  bond: "M10.59,13.41C11,13.8 11,14.44 10.59,14.83C10.2,15.22 9.56,15.22 9.17,14.83C7.22,12.88 7.22,9.71 9.17,7.76V7.76L12.71,4.22C14.66,2.27 17.83,2.27 19.78,4.22C21.73,6.17 21.73,9.34 19.78,11.29L18.29,12.78C18.3,11.96 18.17,11.14 17.89,10.36L18.36,9.88C19.54,8.71 19.54,6.81 18.36,5.64C17.19,4.46 15.29,4.46 14.12,5.64L10.59,9.17C9.41,10.34 9.41,12.24 10.59,13.41M13.41,9.17C13.8,8.78 14.44,8.78 14.83,9.17C16.78,11.12 16.78,14.29 14.83,16.24V16.24L11.29,19.78C9.34,21.73 6.17,21.73 4.22,19.78C2.27,17.83 2.27,14.66 4.22,12.71L5.71,11.22C5.7,12.04 5.83,12.86 6.11,13.65L5.64,14.12C4.46,15.29 4.46,17.19 5.64,18.36C6.81,19.54 8.71,19.54 9.88,18.36L13.41,14.83C14.59,13.66 14.59,11.76 13.41,10.59C13,10.2 13,9.56 13.41,9.17Z",
   run: "M8,5.14V19.14L19,12.14L8,5.14Z",
   refresh: "M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z",
 };
 const TABS = [
-  ["automations", "Automations", MDI.robot], ["pools", "Pools", MDI.pool], ["timeline", "Timeline", MDI.timeline],
+  ["automations", "Automations", MDI.robot], ["pools", "Pools", MDI.pool], ["bonds", "Bonds", MDI.bond], ["timeline", "Timeline", MDI.timeline],
   ["map", "Map", MDI.map], ["status", "Status", MDI.status],
 ];
 const TYPES = {
@@ -45,6 +46,9 @@ const SECTIONS = [
   ["actions", "Actions", "Done in order.", "Add action", MDI.action],
 ];
 const TARGET_KEYS = ["entity_id", "device_id", "area_id", "floor_id", "label_id"];
+const BOND_MODES = [["mirror", "Mirror: all at once"], ["wave", "Wave: one after another"], ["random", "Random delay: each at its own moment"], ["independent", "Independent: effects run separately on each"]];
+const BOND_MANUAL = [["ask", "Ask (phone notification and here)"], ["apply", "Apply it to all"], ["keep", "Keep it until the bond changes"], ["snap", "Undo it (back to the bond)"], ["leave", "That light leaves the bond"]];
+const BOND_CHOICES = [["apply", "Apply to all"], ["leave", "Leave the bond"], ["undo", "Undo"], ["keep", "Keep it"]];
 const BLANK = { triggers: { type: "state", target: {} }, conditions: { type: "state", target: {}, match: "any", states: [] }, actions: { type: "service", target: {} } };
 const REPEATS = [["forever", "Forever, until stopped"], ["while", "While conditions hold"], ["until", "Until conditions hold"], ["count", "A number of times"]];
 // Home Assistant's target value, kept with its exclusions ("Exclude target").
@@ -213,6 +217,9 @@ class CompanionPanel extends HTMLElement {
     this._ready = true;
     this._render();
     this._startTimer();
+    try {
+      this._unsubBonds = await this._hass.connection.subscribeEvents(() => this._bondsUpdated(), "companion_bonds_updated");
+    } catch { /* older Home Assistant: the Bonds tab refreshes when opened */ }
   }
   // Every 20 s refresh the notices at the top (NetDaemon state, pending changes); the page itself is only
   // rebuilt on the Status tab, so nothing you are looking at or editing jumps.
@@ -257,6 +264,7 @@ class CompanionPanel extends HTMLElement {
       ...(ed.originalId ? [icon(MDI.run, "Run now (conditions still apply)", () => this._command("run", ed.originalId)), icon(MDI.stop, "Stop what it is doing now", () => this._command("stop", ed.originalId))] : []),
       icon(MDI.code, "Preview", () => this._preview("automation", ed.item)),
       ...(ed.originalId ? [icon(MDI.export, "Export", () => this._export("automation", ed.originalId)), icon(MDI.copy, "Duplicate", () => this._duplicate()), icon(MDI.delete, "Delete", () => this._delete("automation", ed.originalId, ed.item.name))] : [])];
+    if (ed?.kind === "bond") return ed.originalId ? [icon(MDI.delete, "Delete", () => this._delete("bond", ed.originalId, ed.item.name))] : [];
     if (ed?.kind === "pool") return ed.originalId ? [icon(MDI.export, "Export", () => this._export("pool", ed.originalId)), icon(MDI.delete, "Delete", () => this._delete("pool", ed.originalId, ed.item.name))] : [];
     if (this._tab === "automations" || this._tab === "pools") return [icon(MDI.import, "Import", () => this._importDialog())];
     if (this._tab === "timeline" || this._tab === "status") return [icon(MDI.refresh, "Refresh", () => this._renderBody())];
@@ -268,6 +276,7 @@ class CompanionPanel extends HTMLElement {
     if (this._editing) return fab("Save", MDI.save, () => this._save());
     if (this._tab === "automations") return fab("New automation", MDI.plus, () => this._newAutomation());
     if (this._tab === "pools") return fab("New pool", MDI.plus, () => this._newPool());
+    if (this._tab === "bonds") return fab("New bond", MDI.plus, () => this._newBond());
     return null;
   }
 
@@ -280,8 +289,10 @@ class CompanionPanel extends HTMLElement {
     try {
       if (this._editing?.kind === "automation") this._automationEditor(view);
       else if (this._editing?.kind === "pool") this._poolEditor(view);
+      else if (this._editing?.kind === "bond") await this._bondEditor(view);
       else if (this._tab === "automations") await this._automationList(view);
       else if (this._tab === "pools") await this._poolList(view);
+      else if (this._tab === "bonds") await this._bondList(view);
       else if (this._tab === "timeline") await this._timeline(view);
       else if (this._tab === "map") await this._map(view);
       else if (this._tab === "status") await this._status(view);
@@ -314,6 +325,9 @@ class CompanionPanel extends HTMLElement {
       const n = this._pending.length;
       out.push(this._alert("info", `${n} saved change${n === 1 ? " is" : "s are"} not running yet: ${this._pending.slice(0, 3).map((c) => `${c.what} (${c.change})`).join(", ")}${n > 3 ? ` and ${n - 3} more` : ""}.`,
         ["Review and apply…", () => this._applyDialog()]));
+    }
+    if (this._tab !== "bonds" && this._editing?.kind !== "bond") {
+      try { out.push(...this._questionAlerts(await this.ws({ type: "companion/bonds" }))); } catch { /* no bonds */ }
     }
     if (log?.compile_error && !restarting) out.push(el("ha-alert", { "alert-type": "error", title: "NetDaemon could not compile your automations, so none of them run" }, "Usually a C# block has a mistake:", el("pre", { class: "code", text: log.compile_error })));
     box.replaceChildren(...out);
@@ -548,6 +562,14 @@ class CompanionPanel extends HTMLElement {
     this._render();
   }
   async _open(kind, id) {
+    if (kind === "bond") {
+      const b = (await this.ws({ type: "companion/bonds" })).find((x) => x.id === id);
+      if (!b) { this._toast("Not found."); return; }
+      const { members, look, effect, light, select, questions, ...item } = b;
+      this._editing = { kind, originalId: id, problems: [], item, members: [...members] };
+      this._render();
+      return;
+    }
     try {
       const r = await this.ws({ type: "companion/get", kind, item_id: id });
       this._editing = { kind, originalId: id, problems: r.problems || [], item: r.item };
@@ -683,6 +705,16 @@ class CompanionPanel extends HTMLElement {
 
   async _save() {
     const ed = this._editing;
+    if (ed.kind === "bond") {
+      const r = await this.ws({ type: "companion/bonds/save", bond: ed.item, members: ed.members, original_id: ed.originalId });
+      if (!r.ok) { ed.problems = r.problems; this._renderBody(); return; }
+      const wasNew = !ed.originalId;
+      ed.originalId = r.bond.id; ed.problems = [];
+      if (wasNew) { this._toolbarEl?.replaceChildren(...this._toolbarIcons()); this._renderBody(); }
+      if (ed.titleEl) ed.titleEl.textContent = r.bond.name;
+      this._toast(`Saved “${r.bond.name}”. Bonds work right away: nothing to apply.`);
+      return;
+    }
     const r = await this.ws({ type: "companion/save", kind: ed.kind, item: ed.item, original_id: ed.originalId });
     if (!r.ok) { ed.problems = r.problems || ["Could not save."]; this._renderBody(); this._body.scrollIntoView({ behavior: "smooth" }); return; }
     if (ed.kind === "pool") await this._loadPools();
@@ -704,11 +736,11 @@ class CompanionPanel extends HTMLElement {
   }
 
   _delete(kind, id, name) {
-    this._modal(`Delete ${kind}?`, el("p", { text: `“${name}” will be deleted. Export it first if you may want it back.` }),
+    this._modal(`Delete ${kind}?`, el("p", { text: kind === "bond" ? `“${name}” will be deleted. Its lights go back to how they were before they joined.` : `“${name}” will be deleted. Export it first if you may want it back.` }),
       el("div", { class: "buttons" },
         el("ha-button", { appearance: "plain", onclick: () => this._closeModal() }, "Cancel"),
         el("ha-button", { variant: "danger", onclick: async () => {
-          const r = await this.ws({ type: "companion/delete", kind, item_id: id });
+          const r = kind === "bond" ? await this.ws({ type: "companion/bonds/delete", bond_id: id }) : await this.ws({ type: "companion/delete", kind, item_id: id });
           this._closeModal();
           if (!r.ok) { this._toast((r.problems || []).join(" ")); return; }
           if (kind === "pool") await this._loadPools();
@@ -838,6 +870,106 @@ class CompanionPanel extends HTMLElement {
       el("ha-card", {}, el("div", { class: "card-header" }, ed.titleEl = el("h2", { text: ed.originalId ? p.name || "Pool" : "New pool" })), el("div", { class: "card-content" }, details)),
       containsCard,
       el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "In this pool right now" })), result));
+  }
+
+  // ---------------------------------------------------------------- bonds
+  _bondsUpdated() {
+    clearTimeout(this._bondTimer);
+    this._bondTimer = setTimeout(() => {
+      if (this._modalEl) return;
+      if (!this._editing && this._tab === "bonds") this._renderBody();
+      else if (this._editing?.kind !== "bond") this._refreshBanners();
+      else if (this._editing?.kind === "bond") this._drawBondLive?.();
+    }, 300);
+  }
+
+  _questionAlerts(bonds) {
+    return bonds.flatMap((b) => (b.questions || []).map((q) => el("ha-alert", { "alert-type": "warning", title: `${q.name} was changed by hand` },
+      `It is in the bond ${b.name}. What should happen?`,
+      el("div", { class: "alert-action chips" }, BOND_CHOICES.map(([choice, label]) => el("ha-button", { size: "small", appearance: choice === "apply" ? "filled" : "plain",
+        onclick: async () => { await this.ws({ type: "companion/bonds/answer", token: q.token, choice }); this._toast(`${q.name}: ${label.toLowerCase()}.`); } }, label))))));
+  }
+
+  _bondLookText(b) {
+    if (!b.look?.on) return "off";
+    const fx = b.effect ? { fireplace: "Fireplace", candle: "Candle", breathe: "Breathe", colorloop: "Color loop" }[b.effect] : b.look.effect;
+    const pct = b.look.brightness != null ? ` ${Math.round(b.look.brightness / 2.55)}%` : "";
+    return `on${pct}${fx ? ` · ${fx}` : ""}`;
+  }
+
+  async _bondList(view) {
+    const bonds = await this.ws({ type: "companion/bonds" });
+    const items = bonds.map((b) => {
+      const sw = b.light ? el("ha-switch", { ".checked": !!b.look?.on, title: "Turn the bond on or off" }) : null;
+      sw?.addEventListener("change", (e) => this._hass.callService("light", e.target.checked ? "turn_on" : "turn_off", { entity_id: b.light }));
+      return this._item({ icon: MDI.bond, head: b.name, end: sw, onclick: () => this._open("bond", b.id),
+        sub: `${b.members.length} member${b.members.length === 1 ? "" : "s"} · ${BOND_MODES.find(([m]) => m === b.mode)?.[1].split(":")[0]} · ${this._bondLookText(b)}` });
+    });
+    view.replaceChildren(...this._questionAlerts(bonds), el("ha-card", {},
+      el("div", { class: "card-header" }, el("h2", { text: "Bonds" })),
+      el("p", { class: "intro", text: "A bond is a live group of lights (or switches) that change together: change one, or the bond's own light, and the others follow, all at once, as a wave, or at random moments. Lights join and leave on the go; leaving puts a light back the way it was. Effects like Fireplace run across the bond. Bonds work right away, without NetDaemon." }),
+      items.length ? el("div", { class: "list" }, items) : el("div", { class: "empty", text: "No bonds yet. Create one with “New bond”." })));
+  }
+
+  _newBond() {
+    this._editing = { kind: "bond", originalId: null, problems: [], members: [], item: { name: "", id: "", mode: "mirror", delay: 0.5, manual: "ask", notify: [], timeout: 120, default: "apply" } };
+    this._render();
+  }
+
+  async _bondEditor(view) {
+    const ed = this._editing, b = ed.item;
+    const notifyOptions = Object.keys(this._hass.services?.notify || {}).filter((n) => n !== "send_message" && n !== "persistent_notification").sort().map((n) => ({ value: `notify.${n}`, label: n.replace(/^mobile_app_/, "Phone: ").replace(/_/g, " ") }));
+    const details = this._form([
+      { name: "name", label: "Name", required: true, selector: { text: {} } },
+      { name: "id", label: "Id", helper: "Use it in actions: companion.bond_join with bond_id.", selector: { text: {} } },
+    ], { name: b.name, id: b.id }, (v) => {
+      if (!ed.originalId && v.name !== b.name && (!b.id || b.id === slug(b.name))) v = { ...v, id: slug(v.name) };
+      b.name = v.name; b.id = v.id; details.data = v;
+    });
+    const members = this._form([{ name: "members", label: "Lights and switches in the bond", helper: "Saving adds and removes them right away. A light that joins takes on the bond's look (the first one gives the bond its look); one that leaves goes back to how it was.", selector: { entity: { multiple: true, domain: ["light", "switch"] } } }],
+      { members: ed.members }, (v) => { ed.members = v.members || []; members.data = v; });
+    const follow = this._form([
+      { name: "mode", label: "How they follow a change", required: true, selector: { select: { mode: "dropdown", options: BOND_MODES.map(([value, label]) => ({ value, label })) } } },
+      { name: "delay", label: "Delay (seconds)", helper: "Wave: between one light and the next. Random: the longest a light waits.", selector: { number: { mode: "box", min: 0, max: 30, step: 0.1 } } },
+    ], { mode: b.mode, delay: b.delay }, (v) => { b.mode = v.mode; b.delay = v.delay; follow.data = v; });
+    const manual = this._form([
+      { name: "manual", label: "When one of them is changed by hand", required: true, selector: { select: { mode: "dropdown", options: BOND_MANUAL.map(([value, label]) => ({ value, label })) } } },
+      ...(b.manual === "ask" ? [
+        { name: "notify", label: "Ask on these phones", helper: notifyOptions.length ? "The notification has buttons: Apply to all, Leave the bond, Undo." : "No notify actions found; Companion asks here only.", selector: { select: { multiple: true, mode: "dropdown", options: notifyOptions } } },
+        { type: "grid", name: "", schema: [
+          { name: "timeout", label: "Answer within (seconds)", selector: { number: { mode: "box", min: 10, max: 3600 } } },
+          { name: "default", label: "Otherwise", required: true, selector: { select: { mode: "dropdown", options: BOND_CHOICES.map(([value, label]) => ({ value, label })) } } }] }] : []),
+    ], { manual: b.manual, notify: b.notify, timeout: b.timeout, default: b.default }, (v) => {
+      const redo = v.manual !== b.manual;
+      Object.assign(b, { manual: v.manual, notify: v.notify || [], timeout: v.timeout, default: v.default });
+      if (redo) this._renderBody(); else manual.data = v;
+    });
+    const live = el("div");
+    this._drawBondLive = async () => {
+      if (!ed.originalId) { live.replaceChildren(); return; }
+      const info = (await this.ws({ type: "companion/bonds" })).find((x) => x.id === ed.originalId);
+      if (!info) return;
+      const effects = ["None", "Fireplace", "Candle", "Breathe", "Color loop", ...(info.light ? (this._hass.states[info.light]?.attributes?.effect_list || []).filter((x) => !["None", "Fireplace", "Candle", "Breathe", "Color loop"].includes(x)) : [])];
+      const current = this._hass.states[info.light]?.attributes?.effect || "None";
+      live.replaceChildren(...this._questionAlerts([info]), el("ha-card", {},
+        el("div", { class: "card-header" }, el("h2", { text: "Right now" })),
+        el("p", { class: "intro", text: `${info.members.length} member${info.members.length === 1 ? "" : "s"} · ${this._bondLookText(info)}${info.light ? ` · its light is ${info.light}` : ""}` }),
+        el("div", { class: "card-content" },
+          el("div", { class: "chips" }, effects.map((fx) => el("button", { class: `chip${fx === current ? " on" : ""}`, onclick: () => this._hass.callService("light", "turn_on", { entity_id: info.light, effect: fx }) }, fx))),
+          el("div", { class: "actions", style: "padding:12px 0 0;border:none" },
+            el("ha-button", { onclick: () => this._hass.callService("light", info.look?.on ? "turn_off" : "turn_on", { entity_id: info.light }) }, info.look?.on ? "Turn off" : "Turn on"),
+            el("ha-button", { appearance: "plain", onclick: () => this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: info.light }, bubbles: true, composed: true })) }, "Brightness and colour…")))));
+    };
+    await this._drawBondLive();
+    view.replaceChildren(
+      ...ed.problems.map((x) => this._alert("error", x)),
+      live,
+      el("ha-card", {}, el("div", { class: "card-header" }, ed.titleEl = el("h2", { text: ed.originalId ? b.name || "Bond" : "New bond" })), el("div", { class: "card-content" }, details)),
+      el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Members" })), el("div", { class: "card-content" }, members)),
+      el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Following" })), el("div", { class: "card-content" }, follow)),
+      el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Changes by hand" })),
+        el("p", { class: "intro", text: "Companion tells its own changes apart from changes made with a switch, an app, voice or another automation." }),
+        el("div", { class: "card-content" }, manual)));
   }
 
   // ---------------------------------------------------------------- timeline

@@ -49,6 +49,11 @@ Companion add-on and remove this repository from the add-on store's repositories
   - An action on a pool only reaches entities of its own kind: `light.turn_off` on a pool only turns off
     its lights.
   - In C#, use `Pools.Entities("id")` or `run.Pool("id")`.
+- **Bonds:** live groups of lights (or switches) that change together, all at once, as a wave, at random
+  moments, or independently. Lights join and leave on the go (and go back to how they were when they
+  leave). Effects such as Fireplace run across the bond. A change made by hand can be applied to all, kept,
+  undone, or make the light leave, or Companion asks on your phone. Each bond is a light in Home Assistant;
+  use `companion.bond_join` / `bond_leave` / `bond_dissolve` in scripts and dashboards.
 - **Export / Import:** a `.yaml` file per automation or pool. An automation's export includes the pools
   it uses. Import reuses identical pools and renames different ones.
 - **Timeline:** every run, grouped: the trigger, each condition (met or not, with the actual values), and
@@ -69,6 +74,7 @@ Companion add-on and remove this repository from the add-on store's repositories
 | `netdaemon/runtime/` | The C# runtime shipped with Companion, copied here when you apply. |
 | `netdaemon/model.json` | Your automations and pools as NetDaemon runs them; reloaded live. Don't edit it. |
 | `netdaemon/automations/Code.cs` | Your C# blocks, compiled by NetDaemon. Don't edit it. |
+| `bonds/*.yaml` | Your bonds' settings (who is in them and their saved states are kept by Home Assistant). |
 | `traces/*.jsonl`, `manifest.json` | What ran and why (kept 14 days), and the map. |
 
 NetDaemon compiles all automations together. If a **C# block** has a mistake, none of them run until it's
@@ -78,7 +84,7 @@ fixed. Companion shows the compiler error at the top of the panel.
 
 | Path | What |
 |---|---|
-| `custom_components/companion/` | The integration: setup, websocket API (`__init__.py`), files and deploys (`store.py`), NetDaemon via the Supervisor (`supervisor.py`), YAML → C# (`generator.py`) |
+| `custom_components/companion/` | The integration: setup, websocket API (`__init__.py`), files and deploys (`store.py`), NetDaemon via the Supervisor (`supervisor.py`), YAML → model and C# (`generator.py`), kill switches (`switch.py`), bonds (`bonds.py`, `bond_logic.py`, `light.py`, `select.py`) |
 | `custom_components/companion/frontend/` | The sidebar panel (`companion-panel.js`), using Home Assistant's own elements |
 | `custom_components/companion/runtime/` | C# runtime: `Companion.Runtime` (triggers, conditions, actions, targets, pools) and `Companion.Tracing` |
 | `tests/generator/` | Python tests for the generator and store, sample automations and pools |

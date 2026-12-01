@@ -22,6 +22,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
 
 from . import generator
+from .bonds import BondManager
 from .const import BASE_FOLDER, DOMAIN, NETDAEMON_FOLDER, PANEL_ELEMENT, PANEL_URL_PATH, STATIC_URL
 from .store import Store
 from .supervisor import Supervisor, SupervisorError
@@ -29,7 +30,7 @@ from .supervisor import Supervisor, SupervisorError
 _LOGGER = logging.getLogger(__name__)
 FRONTEND = pathlib.Path(__file__).parent / "frontend"
 KIND = vol.In(["automation", "pool"])
-PLATFORMS = ["switch"]
+PLATFORMS = ["switch", "light", "select"]
 
 
 class Companion:
@@ -41,6 +42,7 @@ class Companion:
         self.store = Store(pathlib.Path(hass.config.path(BASE_FOLDER)))
         self.supervisor = Supervisor(hass)
         self.last_deploy: dict[str, Any] = {}
+        self.bonds = BondManager(hass, pathlib.Path(hass.config.path(BASE_FOLDER)))
         self.add_switches = None  # set by the switch platform
         self.switches: dict[str | None, Any] = {}
 
@@ -127,6 +129,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         config={"version": companion.version},
     )
     _register_commands(hass)
+    _register_services(hass)
+    await companion.bonds.async_load()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # Nothing is written to NetDaemon's folder here: a Companion update shows up as a pending change.
     hass.async_create_task(companion.pending())
@@ -135,6 +139,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if DOMAIN in hass.data:
+        await hass.data[DOMAIN].bonds.async_unload()
     frontend.async_remove_panel(hass, PANEL_URL_PATH)
     hass.data.pop(DOMAIN, None)
     return ok
@@ -152,8 +158,40 @@ def _register_commands(hass: HomeAssistant) -> None:
     for command in (
         ws_status, ws_netdaemon, ws_netdaemon_action, ws_netdaemon_log, ws_list, ws_get, ws_save, ws_delete,
         ws_export, ws_import, ws_preview, ws_traces, ws_traces_clear, ws_manifest, ws_pending, ws_apply, ws_command,
+        ws_bonds, ws_bond_save, ws_bond_delete, ws_bond_answer,
     ):
         websocket_api.async_register_command(hass, command)
+
+
+@callback
+def _register_services(hass: HomeAssistant) -> None:
+    """Bond actions for scripts, dashboards and voice: join, leave, dissolve."""
+    if hass.services.has_service(DOMAIN, "bond_join"):
+        return
+    from homeassistant.helpers import config_validation as cv
+
+    entities = vol.All(cv.ensure_list, [cv.entity_id])
+
+    async def join(call):
+        bond = _companion(hass).bonds.bonds.get(call.data["bond_id"])
+        if bond is None:
+            raise vol.Invalid(f"There is no bond '{call.data['bond_id']}'.")
+        await bond.join(call.data["entity_id"])
+
+    async def leave(call):
+        m = _companion(hass).bonds
+        for e in call.data["entity_id"]:
+            if (bond := m.bond_of(e)) is not None:
+                await bond.leave([e], restore=call.data.get("restore", True))
+
+    async def dissolve(call):
+        bond = _companion(hass).bonds.bonds.get(call.data["bond_id"])
+        if bond is not None:
+            await bond.leave(list(bond.members))
+
+    hass.services.async_register(DOMAIN, "bond_join", join, vol.Schema({vol.Required("bond_id"): str, vol.Required("entity_id"): entities}))
+    hass.services.async_register(DOMAIN, "bond_leave", leave, vol.Schema({vol.Required("entity_id"): entities, vol.Optional("restore", default=True): bool}))
+    hass.services.async_register(DOMAIN, "bond_dissolve", dissolve, vol.Schema({vol.Required("bond_id"): str}))
 
 
 def _run(hass: HomeAssistant, func, *args):
@@ -357,3 +395,40 @@ async def ws_command(hass, connection, msg):
 async def ws_apply(hass, connection, msg):
     """Write the pending changes to NetDaemon's folder and restart NetDaemon (asked for in the panel)."""
     connection.send_result(msg["id"], await _companion(hass).deploy("Applied from the panel"))
+
+
+# ---------------------------------------------------------------- bonds (live; not pending, not NetDaemon)
+
+@websocket_api.websocket_command({vol.Required("type"): "companion/bonds"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_bonds(hass, connection, msg):
+    m = _companion(hass).bonds
+    connection.send_result(msg["id"], [b.info() for b in sorted(m.bonds.values(), key=lambda b: b.name.lower())])
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "companion/bonds/save", vol.Required("bond"): dict,
+    vol.Optional("members"): vol.Any([str], None), vol.Optional("original_id"): vol.Any(str, None),
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_bond_save(hass, connection, msg):
+    problems, d = await _companion(hass).bonds.save(msg["bond"], msg.get("members"), msg.get("original_id"))
+    m = _companion(hass).bonds
+    connection.send_result(msg["id"], {"ok": not problems, "problems": problems, "bond": m.bonds[d["id"]].info() if not problems else d})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "companion/bonds/delete", vol.Required("bond_id"): str})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_bond_delete(hass, connection, msg):
+    await _companion(hass).bonds.delete(msg["bond_id"])
+    connection.send_result(msg["id"], {"ok": True})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "companion/bonds/answer", vol.Required("token"): str, vol.Required("choice"): vol.In(["apply", "leave", "undo", "keep"])})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_bond_answer(hass, connection, msg):
+    connection.send_result(msg["id"], {"ok": await _companion(hass).bonds.answer(msg["token"], msg["choice"])})

@@ -1,0 +1,32 @@
+bond_join:
+  fields:
+    bond_id:
+      required: true
+      example: bedroom
+      selector:
+        text:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          multiple: true
+          domain: [light, switch]
+bond_leave:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          multiple: true
+          domain: [light, switch]
+    restore:
+      default: true
+      selector:
+        boolean:
+bond_dissolve:
+  fields:
+    bond_id:
+      required: true
+      example: bedroom
+      selector:
+        text:

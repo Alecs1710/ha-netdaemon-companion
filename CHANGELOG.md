@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.1.0
+
+- **Bonds:** live groups of lights (or switches) that change together. Change any member, or the bond's own light (`light.companion_bond_…`), and the others follow.
+  - **Following:** mirror (all at once), wave (one after another), random delay, or independent (effects run separately on each light).
+  - **Join and leave on the go**, from the panel or with the actions `companion.bond_join`, `companion.bond_leave` and `companion.bond_dissolve`. Joining saves a light's state; leaving puts it back. The first light gives the bond its look.
+  - **Effects:** Companion's Fireplace, Candle, Breathe and Color loop, for lights without built-in effects (rate-limited for Zigbee), plus the lights' own effects.
+  - **Changes by hand** (switch, app, voice, another automation) are told apart from Companion's own: apply to all, keep, undo, leave the bond, or **ask** with a phone notification that has buttons (and in the panel), with a default after a timeout.
+  - Lights that can't do everything get the nearest thing (a white-only light gets the nearest white).
+  - Each bond also has a mode select (`select.companion_bond_…_mode`). What bonds do is in the Timeline.
+  - Bonds work right away: they run in Companion itself, not NetDaemon, so there is nothing to apply.
+
 ## 2.0.0
 
 - **Most changes apply without restarting NetDaemon.** NetDaemon now runs one Companion app that reads your automations as data (`model.json`) and reloads them within seconds when you apply. Unchanged automations keep running untouched. Only new or changed **C#** (and Companion updates) still needs a restart; the apply dialog says which.
