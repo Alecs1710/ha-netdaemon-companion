@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Fix: Companion stopped right after starting (web UI showed 502) when releases were named without a "v" (0.2.0 instead of v0.2.0), or when there was no release yet. Both spellings are accepted now, and an unexpected error is logged instead of stopping the add-on.
+
 ## 0.2.0
 
 - Web UI: open Companion from its add-on page or the sidebar.

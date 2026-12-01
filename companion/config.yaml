@@ -1,5 +1,5 @@
 name: Companion
-version: "0.2.0"
+version: "0.2.1"
 slug: companion
 description: Installs your NetDaemon automations from GitHub and shows what they do and why.
 url: https://github.com/Alecs1710/ha-netdaemon-companion

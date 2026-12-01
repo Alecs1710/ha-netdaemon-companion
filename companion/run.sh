@@ -2,6 +2,10 @@
 # Companion add-on: keeps your NetDaemon automations in /config/<folder> in sync with GitHub,
 # restarts NetDaemon when they change (NetDaemon compiles them at start-up), and serves the web UI.
 
+# bashio turns on "exit on any error". This script checks every step itself and must keep running
+# (it also serves the web UI), so an unexpected failure is logged instead of stopping the add-on.
+set +o errexit +o pipefail
+
 REPOSITORY=$(bashio::config 'repository')
 VERSION=$(bashio::config 'version')
 FOLDER=$(bashio::config 'folder')
@@ -22,12 +26,14 @@ warn() {
     WARNINGS+=("$1")
 }
 
-# The newest release tag (vX.Y.Z), compared as versions so v0.10.0 beats v0.9.0.
+# The newest release tag, written either way (0.2.0 or v0.2.0), compared as versions so 0.10.0
+# beats 0.9.0. Prints nothing when there is no release yet.
 latest_release() {
-    git ls-remote --tags --refs "${REPOSITORY}" 'v*' 2>/dev/null \
+    git ls-remote --tags --refs "${REPOSITORY}" 2>/dev/null \
         | sed 's#.*refs/tags/##' \
-        | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
-        | sort -V | tail -n 1
+        | grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+$' \
+        | awk '{ n = $0; sub(/^v/, "", n); print n, $0 }' \
+        | sort -V -k 1,1 | tail -n 1 | cut -d ' ' -f 2 || true
 }
 
 # The git ref to install: the newest release for "latest", otherwise the tag or branch named in the
@@ -46,7 +52,7 @@ find_netdaemon() {
         return
     fi
     local slug
-    for slug in $(bashio::addons); do
+    for slug in $(bashio::apps); do
         case "${slug}" in
             *netdaemon6) echo "${slug}"; return ;;
         esac
@@ -55,7 +61,7 @@ find_netdaemon() {
 
 check_netdaemon_settings() {
     local slug="$1" options folder assembly
-    options=$(bashio::addon.options "${slug}" 2>/dev/null) || return 0
+    options=$(bashio::app.options "${slug}" 2>/dev/null) || return 0
     folder=$(jq -r '.app_config_folder // empty' <<< "${options}")
     assembly=$(jq -r '.app_assembly // empty' <<< "${options}")
     if [[ "${folder}" != "${NETDAEMON_FOLDER}" ]]; then
@@ -154,11 +160,11 @@ update() {
         bashio::log.info "No new version."
     elif ! bashio::var.true "${RESTART_NETDAEMON}"; then
         bashio::log.info "New version downloaded. Restart NetDaemon to load it."
-    elif [[ "$(bashio::addon.state "${NETDAEMON_SLUG}")" != "started" ]]; then
+    elif [[ "$(bashio::app.state "${NETDAEMON_SLUG}")" != "started" ]]; then
         bashio::log.info "New version downloaded. NetDaemon is stopped; it loads the new version when you start it."
     else
         bashio::log.info "New version downloaded; restarting NetDaemon (${NETDAEMON_SLUG}) to load it."
-        bashio::addon.restart "${NETDAEMON_SLUG}" || warn "Could not restart NetDaemon; restart it yourself to load the new version."
+        bashio::app.restart "${NETDAEMON_SLUG}" || warn "Could not restart NetDaemon; restart it yourself to load the new version."
     fi
     write_status "ok"
 }

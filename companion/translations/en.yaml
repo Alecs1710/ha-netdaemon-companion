@@ -5,7 +5,7 @@ configuration:
   version:
     name: Version
     description: >-
-      "latest" installs the newest release. Enter a release (e.g. v0.2.0) to stay on it or roll back,
+      "latest" installs the newest release. Enter a release (e.g. 0.2.0) to stay on it or roll back,
       or a branch (e.g. main) to try unreleased work.
   folder:
     name: Folder

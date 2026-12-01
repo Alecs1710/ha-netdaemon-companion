@@ -57,15 +57,15 @@ restarts NetDaemon. To update right away, restart Companion.
 
 Companion's **Version** option chooses what runs at home:
 - `latest` (default): the newest release.
-- A release such as `v0.1.0`: stay on it, or roll back to it.
+- A release such as `0.2.0`: stay on it, or roll back to it.
 - A branch such as `main`: try unreleased work.
 
 ### Publishing a release
 
-1. Set `version` in `companion/config.yaml` to the new number, e.g. `0.2.0`, and add an entry to
+1. Set `version` in `companion/config.yaml` to the new number, e.g. `0.3.0`, and add an entry to
    `companion/CHANGELOG.md`.
-2. On GitHub, open **Releases → Draft a new release**. Type the tag `v0.2.0`, choose **Create new
-   tag on publish**, target `main`, and **Publish**. Pushing the tag with git works too.
+2. On GitHub, open **Releases → Draft a new release**. Type the same number as the tag (`0.3.0`;
+   `v0.3.0` works too), choose **Create new tag on publish**, target `main`, and **Publish**.
 
 The Release workflow tests it, checks that the tag matches the add-on version, and publishes the GitHub
 release. HA then offers the Companion update, and Companion installs the new automations.
