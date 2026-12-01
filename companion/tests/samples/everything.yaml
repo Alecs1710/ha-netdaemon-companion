@@ -1,0 +1,25 @@
+id: everything
+name: 'Everything: "quotes", back\slash, ñ and a newline
+  in the name'
+triggers:
+  - {type: state, entity: binary_sensor.door, from: "off", to: "on"}
+  - {type: state, entity: light.kitchen, for: 90}
+  - {type: number, entity: sensor.lux, above: 10.5, below: 200}
+  - {type: time, at: "7:05"}
+  - {type: interval, every: 600}
+  - {type: startup}
+conditions:
+  - {type: state, entity: person.alex, states: [home, "just arrived"]}
+  - {type: not_state, entity: alarm_control_panel.house, states: armed_away}
+  - {type: number, entity: sensor.temperature, above: -5}
+  - {type: time, after: "22:00", before: "07:00"}
+  - {type: code, label: Weekend, code: "DateTime.Now.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday"}
+actions:
+  - {type: service, service: light.turn_on, targets: [light.porch, light.hall], data: {brightness_pct: 40, transition: 2.5, flash: false, rgb_color: [255, 120, 0], effect: null, extra: {nested: "x\"y"}}}
+  - {type: delay, seconds: 30}
+  - {type: service, service: script.goodnight}
+  - type: code
+    label: "Log a note */ with comment-like text"
+    code: |
+      var lux = run.Number("sensor.lux");
+      run.Trace.Note(null, $"Lux was {lux}");

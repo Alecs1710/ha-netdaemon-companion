@@ -1,0 +1,11 @@
+name: Washer done
+dry_run: true
+triggers:
+  - {type: number, entity: sensor.washer_power, below: 3, for: 300}
+conditions:
+  - {type: state, entity: input_boolean.guests, states: ["off"]}
+  - {type: time, after: "08:00", before: "22:30"}
+actions:
+  - service: notify.mobile_app_phone
+    type: service
+    data: {message: "The washer is done", title: Laundry}

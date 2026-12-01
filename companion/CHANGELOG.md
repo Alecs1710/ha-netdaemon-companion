@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- **Build automations in Companion.** When (state change, number above/below, "stays for", time of day, interval, start-up), Only if (state, number, time window, C# expression), Then (any Home Assistant service with targets and data, wait, C# code). Entity and service pickers come from your Home Assistant.
+- Automations are saved as `.yaml` files in `/config/companion/automations` (in HA backups); export and import them. Companion turns them into NetDaemon code (preview it) and restarts NetDaemon to run them.
+- Every run is traced: what triggered it, each condition with the value it saw, each action. The Timeline groups them per run.
+- "Point NetDaemon here" sets NetDaemon's app folder for you.
+- The C# runtime now ships with the add-on: no GitHub download any more. The old `/config/ha-netdaemon-companion` folder is removed automatically.
+- Removed: the built-in charging automation, and the repository/version options.
+
 ## 0.2.1
 
 - Fix: Companion stopped right after starting (web UI showed 502) when releases were named without a "v" (0.2.0 instead of v0.2.0), or when there was no release yet. Both spellings are accepted now, and an unexpected error is logged instead of stopping the add-on.

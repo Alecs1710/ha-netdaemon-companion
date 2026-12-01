@@ -3,6 +3,6 @@
     <Project Path="dev/Automations.csproj" />
   </Folder>
   <Folder Name="/tests/">
-    <Project Path="tests/Charging.Tests/Charging.Tests.csproj" />
+    <Project Path="tests/Companion.Tests/Companion.Tests.csproj" />
   </Folder>
 </Solution>

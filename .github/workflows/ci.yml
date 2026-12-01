@@ -12,8 +12,19 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
-      # Unit tests, plus a compile of netdaemon/ the way the NetDaemon add-on's source mode does it.
-      - name: Test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Generator tests
+        run: |
+          pip install pyyaml
+          python -m unittest discover -s companion/tests -v
+      - name: Generate the sample automations
+        run: python companion/tests/generate_samples.py "$RUNNER_TEMP/generated"
+      # Runtime tests, plus a compile of the runtime and the generated samples the way NetDaemon does it.
+      - name: Runtime tests
+        env:
+          COMPANION_GENERATED: ${{ runner.temp }}/generated
         run: dotnet test ha-netdaemon-companion.slnx
 
   companion-addon:
@@ -23,7 +34,7 @@ jobs:
       - name: Check the start script and web server
         run: |
           bash -n companion/run.sh
-          python3 -m py_compile companion/app/server.py
+          python3 -m py_compile companion/app/server.py companion/app/generator.py
       - name: Build the Companion add-on image (amd64)
         run: |
           base=$(sed -n 's/^ *amd64: *//p' companion/build.yaml)

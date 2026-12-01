@@ -1,6 +1,5 @@
 # Only tells you about NetDaemon updates, as one pull request a month.
-# dev/Automations.csproj should use the same NetDaemon version as your NetDaemon add-on,
-# so merge it when you update the add-on in Home Assistant.
+# dev/Automations.csproj (used to test the runtime) should match the NetDaemon add-on version you run.
 version: 2
 updates:
   - package-ecosystem: nuget

@@ -1,7 +1,7 @@
 name: Release
 
 # Runs when a tag like 0.2.0 or v0.2.0 appears: pushed with git, or created by "Draft a new release" on GitHub.
-# It tests that version and writes the release notes. Companion installs the newest release by default.
+# It tests that version and writes the release notes. Home Assistant offers the update from companion/config.yaml.
 on:
   push:
     tags: ["v[0-9]*.[0-9]*.[0-9]*", "[0-9]*.[0-9]*.[0-9]*"]
@@ -27,7 +27,11 @@ jobs:
             echo "Tag ${GITHUB_REF_NAME} does not match version \"$addon\" in companion/config.yaml"; exit 1
           fi
       - name: Test
-        run: dotnet test ha-netdaemon-companion.slnx
+        run: |
+          pip install pyyaml
+          python3 -m unittest discover -s companion/tests
+          python3 companion/tests/generate_samples.py "$RUNNER_TEMP/generated"
+          COMPANION_GENERATED="$RUNNER_TEMP/generated" dotnet test ha-netdaemon-companion.slnx
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -29,6 +29,11 @@ public static class TraceJson
             sb.Append(",\"dryRun\":").Append(dry ? "true" : "false");
         }
 
+        if (r.Passed is { } passed)
+        {
+            sb.Append(",\"passed\":").Append(passed ? "true" : "false");
+        }
+
         if (r.Inputs is { Count: > 0 } inputs)
         {
             sb.Append(",\"inputs\":");

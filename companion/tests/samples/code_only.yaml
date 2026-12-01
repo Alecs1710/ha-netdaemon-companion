@@ -1,0 +1,5 @@
+name: Code only
+triggers:
+  - {type: startup}
+actions:
+  - {type: code, code: 'run.Trace.Note(null, "started");'}

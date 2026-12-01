@@ -133,6 +133,9 @@ public sealed class TraceHub
             case TraceKind.Error:
                 log.LogError("[trace] {Automation}{Scope} #{Run} error: {Text}", record.Automation, scope, record.Run, record.Text);
                 break;
+            case TraceKind.Condition:
+                log.LogInformation("[trace] {Automation} #{Run} {Mark} {Text}", record.Automation, record.Run, record.Passed == true ? "pass" : "FAIL", record.Text);
+                break;
             default:
                 log.LogInformation("[trace] {Automation}{Scope} #{Run}: {Text}", record.Automation, scope, record.Run, record.Text);
                 break;
@@ -315,6 +318,12 @@ public sealed class TraceRun
 
     public void Note(string? scope, string text) => Write(TraceKind.Note, scope, text);
 
+    /// <summary>Record what started this run.</summary>
+    public void Trigger(string text) => Write(TraceKind.Trigger, null, text);
+
+    /// <summary>Record a checked condition, what it saw, and whether it passed.</summary>
+    public void Condition(string text, bool passed) => Write(TraceKind.Condition, null, text, passed: passed);
+
     private void Write(
         TraceKind kind,
         string? scope,
@@ -322,13 +331,14 @@ public sealed class TraceRun
         string? entity = null,
         string? service = null,
         bool? dryRun = null,
-        IReadOnlyDictionary<string, string?>? inputs = null)
+        IReadOnlyDictionary<string, string?>? inputs = null,
+        bool? passed = null)
     {
         if (_run == 0)
         {
             _run = _tracer.NextRun();
         }
 
-        _tracer.Write(new TraceRecord(_tracer.Now, _tracer.Name, _run, _trigger, kind, scope, text, entity, service, dryRun, inputs));
+        _tracer.Write(new TraceRecord(_tracer.Now, _tracer.Name, _run, _trigger, kind, scope, text, entity, service, dryRun, inputs, passed));
     }
 }
