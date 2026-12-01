@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- The panel is rebuilt on Home Assistant's own page layout: the tabbed page used by Home Assistant's settings (tabs at the bottom on phones), forms laid out by Home Assistant (`ha-form`), collapsible steps with a readable summary ("If any of Living lights (pool) is on"), lists with on/off switches, the round "New" and "Save" buttons, and Home Assistant's own notifications.
+- Fixed: misaligned switches and fields, a stray "null" under some fields, buttons wrapping in alerts, and missing labels on the Status page.
+
 ## 0.4.0
 
 - **Companion is now a Home Assistant integration (installed through HACS)** with a panel in the sidebar, built from Home Assistant's own controls: the same target, action, state, time and duration pickers as Home Assistant's automation editor, following your theme. The Companion add-on is no longer needed.

@@ -1,22 +1,47 @@
-// Companion panel: build NetDaemon automations and pools with Home Assistant's own controls,
-// and see what they did and why. Talks to the integration over Home Assistant's websocket.
+// Companion panel: build NetDaemon automations and pools with Home Assistant's own building blocks
+// (hass-tabs-subpage, ha-form, ha-expansion-panel, ha-md-list, ha-service-control, ha-fab), and see what
+// they did and why. Talks to the integration over Home Assistant's websocket.
 
 const MDI = {
+  robot: "M12,2A2,2 0 0,1 14,4C14,4.74 13.6,5.39 13,5.73V7H14A7,7 0 0,1 21,14H22A1,1 0 0,1 23,15V18A1,1 0 0,1 22,19H21V20A2,2 0 0,1 19,22H5A2,2 0 0,1 3,20V19H2A1,1 0 0,1 1,18V15A1,1 0 0,1 2,14H3A7,7 0 0,1 10,7H11V5.73C10.4,5.39 10,4.74 10,4A2,2 0 0,1 12,2M7.5,13A2.5,2.5 0 0,0 5,15.5A2.5,2.5 0 0,0 7.5,18A2.5,2.5 0 0,0 10,15.5A2.5,2.5 0 0,0 7.5,13M16.5,13A2.5,2.5 0 0,0 14,15.5A2.5,2.5 0 0,0 16.5,18A2.5,2.5 0 0,0 19,15.5A2.5,2.5 0 0,0 16.5,13Z",
+  pool: "M3,3H11V11H3V3M13,3H21V11H13V3M3,13H11V21H3V13M18,13H16V16H13V18H16V21H18V18H21V16H18V13Z",
+  timeline: "M13.5,8H12V13L16.28,15.54L17,14.33L13.5,12.25V8M13,3A9,9 0 0,0 4,12H1L4.96,16.03L9,12H6A7,7 0 0,1 13,5A7,7 0 0,1 20,12A7,7 0 0,1 13,19C11.07,19 9.32,18.21 8.06,16.94L6.64,18.36C8.27,20 10.5,21 13,21A9,9 0 0,0 22,12A9,9 0 0,0 13,3",
+  map: "M17,16L13,12V8.82C14.16,8.4 15,7.3 15,6C15,4.34 13.66,3 12,3C10.34,3 9,4.34 9,6C9,7.3 9.84,8.4 11,8.82V12L7,16H3V21H8V17.95L12,13.75L16,17.95V21H21V16H17Z",
+  status: "M13,9H11V7H13M13,17H11V11H13M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z",
+  plus: "M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z",
+  save: "M15,9H5V5H15M12,19A3,3 0 0,1 9,16A3,3 0 0,1 12,13A3,3 0 0,1 15,16A3,3 0 0,1 12,19M17,3H5C3.89,3 3,3.9 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V7L17,3Z",
   up: "M7.41,15.41L12,10.83L16.59,15.41L18,14L12,8L6,14L7.41,15.41Z",
   down: "M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z",
   delete: "M19,4H15.5L14.5,3H9.5L8.5,4H5V6H19M6,19A2,2 0 0,0 8,21H16A2,2 0 0,0 18,19V7H6V19Z",
-  back: "M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z",
+  copy: "M19,21H8V7H19M19,5H8A2,2 0 0,0 6,7V21A2,2 0 0,0 8,23H19A2,2 0 0,0 21,21V7A2,2 0 0,0 19,5M16,1H4A2,2 0 0,0 2,3V17H4V3H16V1Z",
+  code: "M8,3A2,2 0 0,0 6,5V9A2,2 0 0,1 4,11H3V13H4A2,2 0 0,1 6,15V19A2,2 0 0,0 8,21H10V19H8V14A2,2 0 0,0 6,12A2,2 0 0,0 8,10V5H10V3M16,3A2,2 0 0,1 18,5V9A2,2 0 0,0 20,11H21V13H20A2,2 0 0,0 18,15V19A2,2 0 0,1 16,21H14V19H16V14A2,2 0 0,1 18,12A2,2 0 0,1 16,10V5H14V3H16Z",
+  export: "M14,2H6A2,2 0 0,0 4,4V20A2,2 0 0,0 6,22H18A2,2 0 0,0 20,20V8L14,2M12,19L8,15H10.5V12H13.5V15H16L12,19M13,9V3.5L18.5,9H13Z",
+  import: "M14,2H6A2,2 0 0,0 4,4V20A2,2 0 0,0 6,22H18A2,2 0 0,0 20,20V8L14,2M12,12L16,16H13.5V19H10.5V16H8L12,12M13,9V3.5L18.5,9H13Z",
   close: "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z",
+  trigger: "M11,15H6L13,1V9H18L11,23V15Z",
+  condition: "M12,2L1,21H23M12,6L19.53,19H4.47M11,10V14H13V10M11,16V18H13V16",
+  action: "M8,5.14V19.14L19,12.14L8,5.14Z",
+  refresh: "M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z",
 };
-const TABS = [["automations", "Automations"], ["pools", "Pools"], ["timeline", "Timeline"], ["map", "Map"], ["status", "Status"]];
-const TRIGGERS = { state: "Entity changes state", number: "Number goes above / below", time: "Time of day", interval: "Repeat every", startup: "When NetDaemon starts" };
-const CONDITIONS = { state: "Is in a state", not_state: "Is not in a state", number: "Number is above / below", time: "Time is between", code: "C# expression" };
-const ACTIONS = { service: "Perform an action", delay: "Wait", code: "C# code" };
+const TABS = [
+  ["automations", "Automations", MDI.robot], ["pools", "Pools", MDI.pool], ["timeline", "Timeline", MDI.timeline],
+  ["map", "Map", MDI.map], ["status", "Status", MDI.status],
+];
+const TYPES = {
+  triggers: { state: "Entity changes state", number: "Number goes above / below", time: "Time of day", interval: "Repeat every", startup: "When NetDaemon starts" },
+  conditions: { state: "Is in a state", not_state: "Is not in a state", number: "Number is above / below", time: "Time is between", code: "C# expression" },
+  actions: { service: "Perform an action", delay: "Wait", code: "C# code" },
+};
+const SECTIONS = [
+  ["triggers", "Triggers", "When any of these happens, the automation runs.", "Add trigger", MDI.trigger],
+  ["conditions", "Conditions", "Optional. All of these must be true, or the run stops.", "Add condition", MDI.condition],
+  ["actions", "Actions", "Done in order.", "Add action", MDI.action],
+];
 const TARGET_KEYS = ["entity_id", "device_id", "area_id", "floor_id", "label_id"];
 
 // Home Assistant loads its editor controls lazily; loading the automation editor makes them available.
 async function loadHaElements() {
-  if (customElements.get("ha-selector") && customElements.get("ha-service-control")) return;
+  if (customElements.get("ha-form") && customElements.get("ha-service-control") && customElements.get("hass-tabs-subpage")) return;
   await customElements.whenDefined("partial-panel-resolver");
   const ppr = document.createElement("partial-panel-resolver");
   ppr.hass = { panels: [{ url_path: "tmp", component_name: "config" }] };
@@ -30,11 +55,10 @@ async function loadHaElements() {
 const el = (tag, attrs, ...kids) => {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
-    if (k.startsWith(".")) { if (v !== undefined) e[k.slice(1)] = v; continue; } // properties, including false
+    if (k.startsWith(".")) { if (v !== undefined) e[k.slice(1)] = v; continue; }
     if (v === undefined || v === null || v === false) continue;
     if (k === "class") e.className = v;
     else if (k === "text") e.textContent = v;
-    else if (k === "style") e.setAttribute("style", v);
     else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
     else e.setAttribute(k, v === true ? "" : v);
   }
@@ -44,127 +68,168 @@ const el = (tag, attrs, ...kids) => {
 const clone = (x) => JSON.parse(JSON.stringify(x ?? null));
 const fmtTime = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
 const fmtWhen = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "—");
-const secondsToDuration = (s) => (s == null || s === "" ? undefined : typeof s === "object" ? s : { hours: Math.floor(s / 3600), minutes: Math.floor((s % 3600) / 60), seconds: s % 60 });
 const slug = (s) => (s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 60);
+const asDuration = (s) => (s == null || s === "" ? undefined : typeof s === "object" ? s : { hours: Math.floor(s / 3600), minutes: Math.floor((s % 3600) / 60), seconds: s % 60 });
+const durationText = (d) => {
+  if (d == null || d === "") return "";
+  const s = typeof d === "object" ? (d.days || 0) * 86400 + (d.hours || 0) * 3600 + (d.minutes || 0) * 60 + (d.seconds || 0) : Number(d);
+  if (!s) return "";
+  const parts = [[Math.floor(s / 3600), "h"], [Math.floor((s % 3600) / 60), "min"], [s % 60, "s"]].filter(([n]) => n);
+  return parts.map(([n, u]) => `${n} ${u}`).join(" ");
+};
+const timeText = (t) => (t ? String(t).slice(0, 5) : "…");
 
 const STYLE = `
-:host{display:block;height:100%;background:var(--primary-background-color);color:var(--primary-text-color);font-family:var(--paper-font-body1_-_font-family,Roboto,sans-serif)}
-*{box-sizing:border-box}
-.toolbar{position:sticky;top:0;z-index:4;display:flex;align-items:center;gap:8px;height:var(--header-height,56px);padding:0 12px;background:var(--app-header-background-color,var(--primary-color));color:var(--app-header-text-color,var(--text-primary-color));border-bottom:var(--app-header-border-bottom,none)}
-.toolbar .title{font-size:20px;font-weight:400;margin-right:auto;white-space:nowrap}
-.tabs{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none}
-.tabs button{all:unset;cursor:pointer;padding:0 12px;height:var(--header-height,56px);display:flex;align-items:center;font-size:14px;font-weight:500;opacity:.75;border-bottom:2px solid transparent;white-space:nowrap}
-.tabs button.on{opacity:1;border-bottom-color:currentColor}
-.narrow .toolbar{flex-wrap:wrap;height:auto;padding-bottom:0}
-.narrow .tabs{width:100%}
-.narrow .tabs button{height:44px}
-.content{max-width:1000px;margin:0 auto;padding:16px}
+:host{display:block;height:100%}
+.toolbar-icons{display:flex;align-items:center}
+.alert-action{margin-top:8px}
+.kv{border-top:1px solid var(--divider-color)}
+.kv .row{display:flex;justify-content:space-between;gap:16px;padding:12px 16px;border-bottom:1px solid var(--divider-color)}
+.kv .row:last-child{border-bottom:none}
+.kv .label{color:var(--primary-text-color)}
+hass-tabs-subpage{height:100%}
+.content{max-width:1040px;margin:0 auto;padding:16px 16px 96px}
 ha-card{display:block;margin-bottom:16px}
-.card-content{padding:16px}
-.head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:16px 16px 0}
-.head h2{margin:0;font-size:20px;font-weight:400;margin-right:auto}
-.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.item{display:flex;align-items:center;gap:12px;padding:12px 16px;border-top:1px solid var(--divider-color)}
-.item:first-child{border-top:none}
-.item .grow{flex:1;min-width:0}
-.item .name{font-size:16px}
-.secondary{color:var(--secondary-text-color);font-size:14px}
-.chip{display:inline-block;font-size:12px;font-weight:500;padding:2px 8px;border-radius:10px;background:var(--secondary-background-color);color:var(--secondary-text-color);white-space:nowrap}
+.card-content{padding:0 16px 16px}
+.card-header{display:flex;align-items:center;gap:8px;padding:12px 16px}
+.card-header h2{margin:0;font-size:var(--ha-font-size-xl,20px);font-weight:var(--ha-font-weight-normal,400);flex:1}
+.intro{color:var(--secondary-text-color);padding:0 16px 12px;margin:0}
+ha-md-list{padding:0;border-radius:var(--ha-card-border-radius,12px)}
+ha-md-list-item{--md-list-item-leading-space:16px;--md-list-item-trailing-space:12px}
+ha-md-list-item ha-svg-icon[slot="start"]{color:var(--secondary-text-color)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.chip{display:inline-flex;align-items:center;font-size:12px;font-weight:500;line-height:20px;padding:0 8px;border-radius:10px;background:var(--secondary-background-color);color:var(--secondary-text-color);white-space:nowrap}
 .chip.ok{background:rgba(var(--rgb-success-color,67,160,71),.15);color:var(--success-color,#43a047)}
-.chip.warn{background:rgba(var(--rgb-warning-color,255,166,0),.15);color:var(--warning-color,#ffa600)}
+.chip.warn{background:rgba(var(--rgb-warning-color,255,166,0),.18);color:var(--warning-color,#ffa600)}
 .chip.bad{background:rgba(var(--rgb-error-color,219,68,55),.15);color:var(--error-color,#db4437)}
 .chip.dry{background:rgba(var(--rgb-primary-color,3,169,244),.15);color:var(--primary-color)}
-.mono{font-family:var(--code-font-family,monospace);font-size:13px}
-ha-alert{display:block;margin-bottom:12px}
+.chip.entity{font-family:var(--ha-font-family-code,monospace);font-weight:400}
+.chip.conf{background:rgba(var(--rgb-error-color,219,68,55),.15);color:var(--error-color)}
+ha-alert{display:block;margin-bottom:16px}
 .section{margin-top:24px}
-.section-title{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:8px}
-.section-title h3{margin:0;font-size:16px;font-weight:500}
-.step{border:1px solid var(--divider-color);border-radius:var(--ha-card-border-radius,12px);padding:12px;margin-bottom:8px;background:var(--card-background-color)}
-.step-head{display:flex;align-items:center;gap:4px;margin-bottom:8px}
-.step-head ha-selector{flex:1;max-width:320px}
-.step-head .tools{margin-left:auto;display:flex}
-.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:8px 12px}
-.fields .wide{grid-column:1/-1}
-.hint{font-size:12px;color:var(--secondary-text-color);margin-top:4px}
-.bar{position:sticky;bottom:0;display:flex;gap:8px;align-items:center;padding:12px 16px;background:var(--card-background-color);border-top:1px solid var(--divider-color);border-radius:0 0 var(--ha-card-border-radius,12px) var(--ha-card-border-radius,12px)}
-.filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
-.filters ha-selector{min-width:180px;flex:1}
-.day{font-weight:500;color:var(--secondary-text-color);margin:12px 16px 4px;font-size:13px}
-.ev{display:grid;grid-template-columns:64px 1fr;gap:10px;padding:8px 16px;border-top:1px solid var(--divider-color)}
-.ev.newrun{border-top:2px solid var(--divider-color)}
-.ev time{color:var(--secondary-text-color);font-size:13px;font-variant-numeric:tabular-nums}
-.ev .txt{overflow-wrap:anywhere}
-.members{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
-.members .chip{font-family:var(--code-font-family,monospace)}
-.members .chip.conf{background:rgba(var(--rgb-error-color,219,68,55),.15);color:var(--error-color)}
-.log{background:var(--secondary-background-color);border-radius:8px;padding:10px 12px;max-height:60vh;overflow:auto;font:12px/1.55 var(--code-font-family,monospace);white-space:pre-wrap;overflow-wrap:anywhere}
-.log .e{color:var(--error-color)}.log .w{color:var(--warning-color)}.log .t{color:var(--primary-color)}
-pre.code{background:var(--secondary-background-color);border-radius:8px;padding:12px;overflow:auto;max-height:50vh;font:12px/1.5 var(--code-font-family,monospace);margin:8px 0}
-dl.kv{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:0}
-dl.kv dt{color:var(--secondary-text-color)}dl.kv dd{margin:0;overflow-wrap:anywhere}
+.section-head{display:flex;align-items:center;gap:8px;margin:0 4px 8px}
+.section-head ha-svg-icon{color:var(--secondary-text-color)}
+.section-head h3{margin:0;font-size:var(--ha-font-size-l,18px);font-weight:var(--ha-font-weight-medium,500)}
+.section-head p{margin:0 0 0 auto;color:var(--secondary-text-color);font-size:14px}
+ha-expansion-panel.step{display:block;margin-bottom:8px;--expansion-panel-summary-padding:0 8px 0 16px;background:var(--card-background-color);border-radius:var(--ha-card-border-radius,12px)}
+.step-body{padding:0 16px 16px}
+.step-body ha-form,.step-body ha-service-control{display:block}
+.step-body ha-service-control{margin:8px -16px 0}
+.hint{color:var(--secondary-text-color);font-size:12px;margin:8px 0 0}
+.preview{color:var(--secondary-text-color);font-size:14px;margin:8px 0 0}
+.add{margin:4px 0 0}
 .empty{padding:32px 16px;text-align:center;color:var(--secondary-text-color)}
-.modal{position:fixed;inset:0;z-index:10;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px}
-.modal .box{background:var(--card-background-color);color:var(--primary-text-color);border-radius:var(--ha-dialog-border-radius,24px);width:min(760px,100%);max-height:90vh;overflow:auto;padding:20px 24px;box-shadow:var(--ha-card-box-shadow,0 8px 30px rgba(0,0,0,.3))}
-.modal .box h2{margin:0 0 12px;font-size:22px;font-weight:400}
-textarea.import{width:100%;min-height:200px;font:13px var(--code-font-family,monospace);background:var(--secondary-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:8px;padding:10px}
+.day{color:var(--secondary-text-color);font-size:14px;font-weight:500;padding:16px 16px 4px}
+.ev{display:grid;grid-template-columns:72px 1fr;gap:12px;padding:10px 16px;border-top:1px solid var(--divider-color)}
+.ev.newrun{border-top:2px solid var(--divider-color)}
+.ev time{color:var(--secondary-text-color);font-size:13px;font-variant-numeric:tabular-nums;padding-top:1px}
+.ev .txt{overflow-wrap:anywhere;margin-top:4px}
+.ev .sub{color:var(--secondary-text-color);font-size:13px;overflow-wrap:anywhere}
+.members{display:flex;gap:6px;flex-wrap:wrap;padding:0 16px 16px}
+.kv .value{color:var(--secondary-text-color);text-align:end;overflow-wrap:anywhere}
+.actions{display:flex;gap:8px;flex-wrap:wrap;padding:8px 16px 16px;border-top:1px solid var(--divider-color)}
+.log{background:var(--secondary-background-color);border-radius:8px;margin:0 16px 16px;padding:10px 12px;max-height:60vh;overflow:auto;font:12px/1.55 var(--ha-font-family-code,monospace);white-space:pre-wrap;overflow-wrap:anywhere}
+.log .e{color:var(--error-color)}.log .w{color:var(--warning-color)}.log .t{color:var(--primary-color)}
+pre.code{background:var(--secondary-background-color);border-radius:8px;padding:12px;overflow:auto;max-height:50vh;font:12px/1.5 var(--ha-font-family-code,monospace);margin:8px 0 16px;white-space:pre}
+.filters{padding:16px 16px 0}
+.modal{position:fixed;inset:0;z-index:10;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:16px}
+.modal .box{background:var(--ha-dialog-surface-background,var(--card-background-color));color:var(--primary-text-color);border-radius:var(--ha-dialog-border-radius,24px);width:min(760px,100%);max-height:90vh;overflow:auto;padding:24px;box-shadow:0 8px 32px rgba(0,0,0,.35)}
+.modal .top{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.modal h2{margin:0;flex:1;font-size:var(--ha-font-size-2xl,24px);font-weight:var(--ha-font-weight-normal,400)}
+.modal .buttons{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+textarea.import{width:100%;min-height:200px;font:13px var(--ha-font-family-code,monospace);background:var(--secondary-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:8px;padding:10px;box-sizing:border-box}
 `;
 
 class CompanionPanel extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
-    this._tab = "automations";
     this._editing = null; // {kind, item, originalId, problems}
     this._pools = [];
-    this._selectors = new Set();
+    this._live = new Set(); // elements that need .hass updates
   }
 
   set hass(hass) {
     const first = !this._hass;
     this._hass = hass;
-    for (const s of this._selectors) if (s.isConnected) s.hass = hass; else this._selectors.delete(s);
-    this.shadowRoot.querySelectorAll("ha-menu-button").forEach((m) => (m.hass = hass));
+    for (const e of this._live) if (e.isConnected) e.hass = hass; else this._live.delete(e);
     if (first) this._start();
   }
   get hass() { return this._hass; }
-  set narrow(n) { this._narrow = n; this.shadowRoot.host.classList.toggle("narrow", !!n); this.shadowRoot.querySelectorAll("ha-menu-button").forEach((m) => (m.narrow = n)); }
+  set narrow(n) { const changed = this._narrow !== n; this._narrow = n; if (changed && this._ready) this._render(); }
+  set route(r) {
+    this._route = r;
+    const tab = this._tabFromRoute();
+    if (this._ready && tab !== this._tab) { this._tab = tab; this._editing = null; this._render(); }
+  }
   set panel(p) { this._panel = p; }
-  set route(r) { this._route = r; }
+
+  _tabFromRoute() {
+    const seg = (this._route?.path || "").split("/").filter(Boolean)[0];
+    return TABS.some(([t]) => t === seg) ? seg : "automations";
+  }
 
   async _start() {
     this.shadowRoot.append(el("style", { text: STYLE }));
-    this._root = el("div", { class: this._narrow ? "narrow" : "" });
+    this._root = el("div", { style: "height:100%" });
     this.shadowRoot.append(this._root);
-    this._root.append(el("div", { class: "content" }, el("div", { class: "empty", text: "Loading…" })));
     try { await loadHaElements(); } catch (e) { console.warn("Companion: could not preload Home Assistant controls", e); }
-    const hash = location.hash.slice(1);
-    if (TABS.some(([t]) => t === hash)) this._tab = hash;
-    window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (TABS.some(([t]) => t === h) && h !== this._tab) { this._tab = h; this._editing = null; this._render(); } });
+    this._tab = this._tabFromRoute();
     await this._loadPools();
+    this._ready = true;
     this._render();
     this._startTimer();
   }
-  // Refresh lists and status every 20 s while the panel is shown (never while editing).
+  // Refresh lists and status every 20 s while shown (never while editing or in a dialog).
   _startTimer() {
     if (this._timer) return;
     this._timer = setInterval(() => { if (!this._editing && !this._modalEl && ["automations", "timeline", "status"].includes(this._tab)) this._renderBody(); }, 20000);
   }
   disconnectedCallback() { clearInterval(this._timer); this._timer = null; }
-  connectedCallback() { if (this._root) this._startTimer(); }
+  connectedCallback() { if (this._ready) this._startTimer(); }
 
   ws(msg) { return this._hass.callWS(msg); }
   async _loadPools() { try { this._pools = await this.ws({ type: "companion/list", kind: "pool" }); } catch { this._pools = []; } }
+  _live_(e) { this._live.add(e); return e; }
+  _toast(message) { this.dispatchEvent(new CustomEvent("hass-notification", { detail: { message, duration: 6000 }, bubbles: true, composed: true })); }
 
-  // ---------------------------------------------------------------- frame
+  // ---------------------------------------------------------------- page frame (HA's own tabbed page)
   _render() {
-    const menu = el("ha-menu-button", { ".hass": this._hass, ".narrow": this._narrow });
-    const tabs = el("div", { class: "tabs" }, TABS.map(([t, label]) => el("button", { class: t === this._tab ? "on" : "", text: label, onclick: () => this._go(t) })));
+    const ed = this._editing;
+    const prefix = this._route?.prefix || "/companion";
+    const page = this._live_(el("hass-tabs-subpage", {
+      ".hass": this._hass, ".narrow": !!this._narrow, ".route": this._route || { prefix, path: "/" + this._tab },
+      ".tabs": TABS.map(([path, name, iconPath]) => ({ path: `${prefix}/${path}`, name, iconPath })),
+      ".mainPage": !ed, ".backCallback": ed ? () => this._close() : undefined,
+    }));
+    const icons = this._toolbarIcons();
+    if (icons.length) page.append(el("div", { slot: "toolbar-icon", class: "toolbar-icons" }, icons));
     this._body = el("div", { class: "content" });
-    this._root.className = this._narrow ? "narrow" : "";
-    this._root.replaceChildren(el("div", { class: "toolbar" }, menu, el("div", { class: "title", text: "Companion" }), tabs), this._body);
+    page.append(this._body);
+    const fab = this._fab();
+    if (fab) page.append(fab);
+    this._root.replaceChildren(page);
     this._renderBody();
   }
-  _go(tab) { this._tab = tab; this._editing = null; history.replaceState(null, "", "#" + tab); this._render(); }
+
+  _toolbarIcons() {
+    const icon = (path, label, onclick) => el("ha-icon-button", { ".path": path, ".label": label, title: label, onclick });
+    const ed = this._editing;
+    if (ed?.kind === "automation") return [icon(MDI.code, "Preview code", () => this._preview("automation", ed.item)),
+      ...(ed.originalId ? [icon(MDI.export, "Export", () => this._export("automation", ed.originalId)), icon(MDI.copy, "Duplicate", () => this._duplicate()), icon(MDI.delete, "Delete", () => this._delete("automation", ed.originalId, ed.item.name))] : [])];
+    if (ed?.kind === "pool") return ed.originalId ? [icon(MDI.export, "Export", () => this._export("pool", ed.originalId)), icon(MDI.delete, "Delete", () => this._delete("pool", ed.originalId, ed.item.name))] : [];
+    if (this._tab === "automations" || this._tab === "pools") return [icon(MDI.import, "Import", () => this._importDialog())];
+    if (this._tab === "timeline" || this._tab === "status") return [icon(MDI.refresh, "Refresh", () => this._renderBody())];
+    return [];
+  }
+
+  _fab() {
+    const fab = (label, path, onclick) => el("ha-fab", { slot: "fab", ".label": label, extended: true, onclick }, el("ha-svg-icon", { slot: "icon", ".path": path }));
+    if (this._editing) return fab("Save", MDI.save, () => this._save());
+    if (this._tab === "automations") return fab("New automation", MDI.plus, () => this._newAutomation());
+    if (this._tab === "pools") return fab("New pool", MDI.plus, () => this._newPool());
+    return null;
+  }
 
   async _renderBody() {
     const body = this._body;
@@ -185,11 +250,9 @@ class CompanionPanel extends HTMLElement {
     }
   }
 
-  _alert(type, text, action) { return el("ha-alert", { "alert-type": type }, text, action ? el("ha-button", { slot: "action", onclick: action[1] }, action[0]) : null); }
-  _toast(type, text) {
-    const a = this._alert(type, text);
-    this._body.prepend(a);
-    setTimeout(() => a.remove(), 10000);
+  _alert(type, text, action) {
+    // The button goes under the text: in the alert's narrow action slot a longer label wraps badly.
+    return el("ha-alert", { "alert-type": type }, text, action ? el("div", { class: "alert-action" }, el("ha-button", { size: "small", onclick: action[1] }, action[0])) : null);
   }
 
   async _banners(box) {
@@ -205,45 +268,36 @@ class CompanionPanel extends HTMLElement {
   }
   async _ndAction(action) {
     const r = await this.ws({ type: "companion/netdaemon/action", action });
-    this._toast(r.ok ? "success" : "error", r.message);
+    this._toast(r.message);
     setTimeout(() => this._renderBody(), 4000);
   }
 
-  // ---------------------------------------------------------------- HA controls
-  _sel(selector, value, label, onChange, extra = {}) {
-    const s = el("ha-selector", { ".hass": this._hass, ".selector": selector, ".value": value, ".label": label, ".required": false, ".helper": extra.helper, class: extra.class });
-    s.addEventListener("value-changed", (ev) => { ev.stopPropagation(); onChange(ev.detail.value); });
-    this._selectors.add(s);
-    return s;
-  }
-  _btn(label, onClick, opts = {}) {
-    return el("ha-button", { onclick: onClick, appearance: opts.appearance || (opts.primary ? "accent" : "plain"), variant: opts.danger ? "danger" : "brand", ".disabled": !!opts.disabled }, label);
-  }
-  _iconBtn(path, label, onClick) { return el("ha-icon-button", { ".path": path, ".label": label, title: label, onclick: onClick }); }
-  _poolOptions(exclude) { return this._pools.filter((p) => !p.broken && p.id !== exclude).map((p) => ({ value: p.id, label: p.name })); }
-
-  // Target = Home Assistant's target picker + pools.
-  _targetField(step, key, label, opts = {}) {
-    step[key] = step[key] || {};
-    const t = step[key];
-    const haValue = {}; for (const k of TARGET_KEYS) if (t[k]?.length) haValue[k] = t[k];
-    const preview = el("div", { class: "hint" });
-    const describe = () => {
-      const ids = this._resolve(t);
-      preview.textContent = ids.length ? `Right now: ${ids.slice(0, 8).map((id) => this._name(id)).join(", ")}${ids.length > 8 ? ` and ${ids.length - 8} more` : ""}` : "Nothing selected yet.";
-    };
-    const wrap = el("div", { class: "wide" },
-      this._sel({ target: opts.filter ? { entity: opts.filter } : {} }, haValue, label, (v) => {
-        for (const k of TARGET_KEYS) { const x = v?.[k]; if (x == null || (Array.isArray(x) && !x.length)) delete t[k]; else t[k] = Array.isArray(x) ? x : [x]; }
-        describe();
-      }),
-      this._pools.length ? this._sel({ select: { options: this._poolOptions(opts.excludePool), multiple: true, mode: "dropdown" } }, t.pool_id || [], "Pools", (v) => { if (v?.length) t.pool_id = v; else delete t.pool_id; describe(); }) : null,
-      preview,
-    );
-    describe();
-    return wrap;
+  // ---------------------------------------------------------------- forms
+  _form(schema, data, onChange, opts = {}) {
+    const f = this._live_(el("ha-form", {
+      ".hass": this._hass, ".data": data, ".schema": schema,
+      ".computeLabel": (s) => s.label ?? s.name, ".computeHelper": (s) => s.helper,
+    }));
+    f.addEventListener("value-changed", (ev) => { ev.stopPropagation(); f.data = ev.detail.value; onChange(ev.detail.value); });
+    return f;
   }
   _name(id) { return this._hass.states[id]?.attributes?.friendly_name || id; }
+  _poolOptions(exclude) { return this._pools.filter((p) => !p.broken && p.id !== exclude).map((p) => ({ value: p.id, label: p.name })); }
+
+  // Human description of a target, e.g. "Living room (area), Porch light, pool Downstairs".
+  _targetText(t) {
+    if (!t) return "…";
+    const h = this._hass;
+    const parts = [
+      ...(t.entity_id || []).map((id) => this._name(id)),
+      ...(t.area_id || []).map((id) => `${h.areas?.[id]?.name || id} (area)`),
+      ...(t.device_id || []).map((id) => `${h.devices?.[id]?.name_by_user || h.devices?.[id]?.name || id} (device)`),
+      ...(t.floor_id || []).map((id) => `${h.floors?.[id]?.name || id} (floor)`),
+      ...(t.label_id || []).map((id) => `label ${id}`),
+      ...(t.pool_id || []).map((id) => `${this._pools.find((p) => p.id === id)?.name || id} (pool)`),
+    ];
+    return parts.length ? (parts.length > 3 ? `${parts.slice(0, 3).join(", ")} +${parts.length - 3}` : parts.join(", ")) : "…";
+  }
 
   // Live preview of what a target covers, from Home Assistant's registries (mirrors the runtime).
   _resolve(target, seen = new Set()) {
@@ -262,175 +316,240 @@ class CompanionPanel extends HTMLElement {
     }
     return [...out].sort();
   }
+  _previewText(t) {
+    const ids = this._resolve(t || {});
+    return ids.length ? `Right now: ${ids.slice(0, 6).map((id) => this._name(id)).join(", ")}${ids.length > 6 ? ` and ${ids.length - 6} more` : ""}` : "Covers nothing yet.";
+  }
+
+  // Step <-> form data: the form has Home Assistant's target (without pools) and a separate pools list.
+  static _toForm(step) {
+    const d = clone(step);
+    const t = d.target || {};
+    d.pools = t.pool_id || [];
+    d.target = {};
+    for (const k of TARGET_KEYS) if (t[k]?.length) d.target[k] = t[k];
+    for (const k of ["for", "every", "seconds"]) if (d[k] != null && typeof d[k] !== "object") d[k] = asDuration(d[k]);
+    return d;
+  }
+  static _fromForm(d) {
+    const s = clone(d);
+    const t = {};
+    for (const k of TARGET_KEYS) { const v = s.target?.[k]; if (v != null && (!Array.isArray(v) || v.length)) t[k] = Array.isArray(v) ? v : [v]; }
+    if (s.pools?.length) t.pool_id = s.pools;
+    delete s.pools;
+    s.target = t;
+    return s;
+  }
+
+  _stepSchema(key, step) {
+    const type = { name: "type", label: "Type", required: true, selector: { select: { mode: "dropdown", options: Object.entries(TYPES[key]).map(([value, label]) => ({ value, label })) } } };
+    const t = step.type;
+    const target = [{ name: "target", label: "Entities, areas, devices or labels", selector: { target: {} } },
+      ...(this._pools.length ? [{ name: "pools", label: "Pools", selector: { select: { multiple: true, mode: "dropdown", options: this._poolOptions() } } }] : [])];
+    const single = step.target?.entity_id?.length === 1 && !TARGET_KEYS.slice(1).some((k) => step.target[k]?.length) && !step.target.pool_id?.length ? step.target.entity_id[0] : null;
+    const stateSel = single ? { state: { entity_id: single } } : { text: {} };
+    const states = single ? (() => { const st = this._hass.states[single]; const opts = new Set([st?.state, ...(st?.attributes?.options || []), "on", "off"].filter(Boolean)); return [...opts].map((v) => ({ value: v, label: v })); })() : [];
+    const range = { type: "grid", name: "", schema: [{ name: "above", label: "Above", selector: { number: { mode: "box", step: "any" } } }, { name: "below", label: "Below", selector: { number: { mode: "box", step: "any" } } }] };
+    const match = { name: "match", label: "Must match", required: true, selector: { select: { mode: "dropdown", options: [{ value: "any", label: "Any of them" }, { value: "all", label: "All of them" }] } } };
+    const code = (label, helper) => [{ name: "label", label: "Description", selector: { text: {} } }, { name: "code", label, helper, selector: { text: { multiline: true } } }];
+    if (key === "triggers") {
+      if (t === "state") return [type, ...target, { type: "grid", name: "", schema: [{ name: "from", label: "From (optional)", selector: stateSel }, { name: "to", label: "To (optional)", selector: stateSel }] }, { name: "for", label: "And stays like that for (optional)", selector: { duration: {} } }];
+      if (t === "number") return [type, ...target, range, { name: "for", label: "For at least (optional)", selector: { duration: {} } }];
+      if (t === "time") return [type, { name: "at", label: "At", selector: { time: {} } }];
+      if (t === "interval") return [type, { name: "every", label: "Every", selector: { duration: {} } }];
+      return [type];
+    }
+    if (key === "conditions") {
+      if (t === "state" || t === "not_state") return [type, ...target, match, { name: "states", label: t === "state" ? "State is one of" : "State is none of", selector: { select: { multiple: true, custom_value: true, mode: "dropdown", options: states } } }];
+      if (t === "number") return [type, ...target, match, range];
+      if (t === "time") return [type, { type: "grid", name: "", schema: [{ name: "after", label: "After", selector: { time: {} } }, { name: "before", label: "Before", selector: { time: {} } }] }];
+      if (t === "code") return [type, ...code("C# expression, true or false", "Example: DateTime.Now.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday")];
+      return [type];
+    }
+    if (t === "delay") return [type, { name: "seconds", label: "Wait for", selector: { duration: {} } }];
+    if (t === "code") return [type, ...code("C# statements", "Available: run (State, Number, Pool, Service, Trace), Ha (NetDaemon) and Pools.Entities(\"id\").")];
+    return [type];
+  }
+
+  _stepSummary(key, s) {
+    const t = s.type, tt = this._targetText(s.target);
+    const range = [s.above != null && s.above !== "" ? `above ${s.above}` : "", s.below != null && s.below !== "" ? `below ${s.below}` : ""].filter(Boolean).join(" and ");
+    const forText = durationText(s.for) ? ` for ${durationText(s.for)}` : "";
+    const all = s.match === "all" ? "all of" : "any of";
+    if (key === "triggers") return {
+      state: `When ${tt} changes${s.from ? ` from ${s.from}` : ""}${s.to ? ` to ${s.to}` : ""}${forText}`,
+      number: `When ${tt} goes ${range || "…"}${forText}`,
+      time: `At ${timeText(s.at)}`, interval: `Every ${durationText(s.every) || "…"}`, startup: "When NetDaemon starts",
+    }[t] || "Trigger";
+    if (key === "conditions") return {
+      state: `If ${all} ${tt} is ${(s.states || []).join(" or ") || "…"}`, not_state: `If ${all} ${tt} is not ${(s.states || []).join(" or ") || "…"}`,
+      number: `If ${all} ${tt} is ${range || "…"}`, time: `If the time is between ${timeText(s.after)} and ${timeText(s.before)}`, code: s.label || "C# expression",
+    }[t] || "Condition";
+    if (t === "service") {
+      const [domain, name] = (s.service || "").split(".");
+      const human = (x) => (x || "").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+      const title = !s.service ? "Choose an action" : `${human(domain)}: ${this._hass.services?.[domain]?.[name]?.name || human(name)}`;
+      return `${title}${TARGET_KEYS.some((k) => s.target?.[k]?.length) || s.target?.pool_id?.length ? ` on ${tt}` : ""}`;
+    }
+    if (t === "delay") return `Wait ${durationText(s.seconds) || "…"}`;
+    return s.label || "C# code";
+  }
 
   // ---------------------------------------------------------------- automations
   async _automationList(view) {
     const list = await this.ws({ type: "companion/list", kind: "automation" });
-    const card = el("ha-card", {},
-      el("div", { class: "head" }, el("h2", { text: "Automations" }), this._btn("Import", () => this._importDialog()), this._btn("New automation", () => this._newAutomation(), { primary: true, appearance: "filled" })));
-    const content = el("div", { style: "padding:8px 0" });
-    if (!list.length) content.append(el("div", { class: "empty" }, "No automations yet. Create one, or import a .yaml file."));
-    for (const a of list) {
-      const chips = el("div", { class: "row" });
-      if (a.broken) chips.append(el("span", { class: "chip bad", text: "cannot read file" }));
-      else {
-        chips.append(el("span", { class: "chip " + (a.enabled ? "ok" : ""), text: a.enabled ? "enabled" : "disabled" }));
-        if (a.dry_run) chips.append(el("span", { class: "chip dry", text: "dry run" }));
-        if (a.problems?.length) chips.append(el("span", { class: "chip bad", text: `${a.problems.length} problem(s)` }));
-        chips.append(el("span", { class: "secondary", text: `${a.triggers} trigger(s) · ${a.conditions} condition(s) · ${a.actions} action(s)` }));
-      }
-      content.append(el("div", { class: "item" }, el("div", { class: "grow" }, el("div", { class: "name", text: a.name }), chips),
-        this._btn("History", () => { this._timelineFilter = a.name; this._go("timeline"); }),
-        this._btn("Edit", () => this._open("automation", a.id))));
-    }
-    card.append(content);
-    view.replaceChildren(card);
+    const items = list.map((a) => {
+      const sw = el("ha-switch", { slot: "end", ".checked": !!a.enabled && !a.broken, ".disabled": !!a.broken, title: a.enabled ? "Enabled" : "Disabled", onclick: (e) => e.stopPropagation() });
+      sw.addEventListener("change", (e) => this._setEnabled(a.id, e.target.checked));
+      const chips = [];
+      if (a.broken) chips.push(el("span", { class: "chip bad", text: "cannot read file" }));
+      if (a.dry_run) chips.push(el("span", { class: "chip dry", text: "dry run" }));
+      if (a.problems?.length) chips.push(el("span", { class: "chip bad", text: `${a.problems.length} problem${a.problems.length > 1 ? "s" : ""}` }));
+      return el("ha-md-list-item", { type: "button", onclick: () => this._open("automation", a.id) },
+        el("ha-svg-icon", { slot: "start", ".path": MDI.robot }),
+        el("div", { slot: "headline", text: a.name }),
+        el("div", { slot: "supporting-text", class: "chips" }, chips, a.broken ? null : `${a.triggers} trigger${a.triggers === 1 ? "" : "s"} · ${a.conditions} condition${a.conditions === 1 ? "" : "s"} · ${a.actions} action${a.actions === 1 ? "" : "s"}`),
+        sw);
+    });
+    view.replaceChildren(el("ha-card", {},
+      el("div", { class: "card-header" }, el("h2", { text: "Automations" })),
+      items.length ? el("ha-md-list", {}, items) : el("div", { class: "empty", text: "No automations yet. Create one with “New automation”, or import a file." })));
+  }
+  async _setEnabled(id, enabled) {
+    const r = await this.ws({ type: "companion/get", kind: "automation", item_id: id });
+    const save = await this.ws({ type: "companion/save", kind: "automation", item: { ...r.item, enabled }, original_id: id });
+    this._toast(save.ok ? `${r.item.name} ${enabled ? "enabled" : "disabled"}. ${save.deploy?.restart?.message || ""}` : (save.problems || []).join(" "));
+    this._renderBody();
   }
   _newAutomation() {
     this._editing = { kind: "automation", originalId: null, problems: [], item: { name: "", id: "", enabled: true, dry_run: true, triggers: [{ type: "state", target: {} }], conditions: [], actions: [{ type: "service", target: {} }] } };
-    this._renderBody();
+    this._render();
   }
   async _open(kind, id) {
     try {
       const r = await this.ws({ type: "companion/get", kind, item_id: id });
       this._editing = { kind, originalId: id, problems: r.problems || [], item: r.item };
-      this._renderBody();
-    } catch (e) { this._toast("error", e.message || "Not found."); }
+      this._render();
+    } catch (e) { this._toast(e.message || "Not found."); }
+  }
+  _duplicate() {
+    const ed = this._editing;
+    this._editing = { kind: ed.kind, originalId: null, problems: [], item: { ...clone(ed.item), name: `${ed.item.name} (copy)`, id: `${ed.item.id}_copy` } };
+    this._render();
   }
 
   _automationEditor(view) {
     const ed = this._editing, a = ed.item;
-    const idField = this._sel({ text: {} }, a.id, "Id (file name)", (v) => { a.id = v; });
-    const card = el("ha-card", {},
-      el("div", { class: "head" },
-        this._iconBtn(MDI.back, "Back", () => this._close()),
-        el("h2", { text: ed.originalId ? a.name : "New automation" }),
-        this._btn("Preview code", () => this._preview("automation", a)),
-        ed.originalId ? this._btn("Export", () => this._export("automation", ed.originalId)) : null,
-        ed.originalId ? this._btn("Delete", () => this._delete("automation", ed.originalId, a.name), { danger: true }) : null),
-      el("div", { class: "card-content" },
-        ...ed.problems.map((p) => this._alert("error", p)),
-        el("div", { class: "fields" },
-          this._sel({ text: {} }, a.name, "Name", (v) => { a.name = v; if (!ed.originalId) { a.id = slug(v); idField.value = a.id; } }),
-          idField,
-          this._sel({ boolean: {} }, a.enabled !== false, "Enabled", (v) => { a.enabled = v; }),
-          this._sel({ boolean: {} }, !!a.dry_run, "Dry run: only show in the Timeline what it would do", (v) => { a.dry_run = v; })),
-        this._steps("triggers", "When", "Any of these starts a run.", TRIGGERS, { type: "state", target: {} }),
-        this._steps("conditions", "And if", "All of these must be true (optional).", CONDITIONS, { type: "state", target: {}, match: "any", states: [] }),
-        this._steps("actions", "Then do", "In this order.", ACTIONS, { type: "service", target: {} })),
-      el("div", { class: "bar" }, this._btn("Save", () => this._save(), { primary: true, appearance: "filled" }), this._btn("Cancel", () => this._close())));
-    view.replaceChildren(card);
+    const details = this._form([
+      { name: "name", label: "Name", required: true, selector: { text: {} } },
+      { name: "id", label: "Id", helper: "File name; letters, digits and _.", selector: { text: {} } },
+      { name: "enabled", label: "Enabled", selector: { boolean: {} } },
+      { name: "dry_run", label: "Dry run", helper: "Only show in the Timeline what it would do; nothing is changed.", selector: { boolean: {} } },
+    ], { name: a.name, id: a.id, enabled: a.enabled !== false, dry_run: !!a.dry_run }, (v) => {
+      if (!ed.originalId && v.name !== a.name && (!a.id || a.id === slug(a.name))) v = { ...v, id: slug(v.name) };
+      Object.assign(a, v);
+      details.data = { name: a.name, id: a.id, enabled: a.enabled, dry_run: a.dry_run };
+    });
+    view.replaceChildren(
+      ...ed.problems.map((p) => this._alert("error", p)),
+      el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: ed.originalId ? a.name || "Automation" : "New automation" })), el("div", { class: "card-content" }, details)),
+      ...SECTIONS.map(([key, title, help, add, icon]) => this._section(key, title, help, add, icon)));
   }
 
-  _steps(key, title, help, types, blank) {
+  _section(key, title, help, addLabel, icon) {
     const a = this._editing.item;
     a[key] = a[key] || [];
     const box = el("div");
-    const draw = () => box.replaceChildren(...a[key].map((step, i) => this._stepCard(key, a[key], step, i, types, draw)));
-    draw();
+    const draw = (openIndex) => box.replaceChildren(...a[key].map((step, i) => this._stepPanel(key, a[key], step, i, draw, i === openIndex)));
+    draw(a[key].length === 1 ? 0 : -1);
+    const blank = { triggers: { type: "state", target: {} }, conditions: { type: "state", target: {}, match: "any", states: [] }, actions: { type: "service", target: {} } }[key];
     return el("div", { class: "section" },
-      el("div", { class: "section-title" }, el("h3", { text: title }), el("span", { class: "secondary", text: help })),
+      el("div", { class: "section-head" }, el("ha-svg-icon", { ".path": icon }), el("h3", { text: title }), el("p", { text: help })),
       box,
-      this._btn({ triggers: "+ Add trigger", conditions: "+ Add condition", actions: "+ Add action" }[key], () => { a[key].push(clone(blank)); draw(); }));
+      el("ha-button", { class: "add", appearance: "filled", variant: "neutral", size: "small", onclick: () => { a[key].push(clone(blank)); draw(a[key].length - 1); } },
+        el("ha-svg-icon", { slot: "start", ".path": MDI.plus }), addLabel));
   }
 
-  _stepCard(key, list, step, i, types, redraw) {
-    const move = (d) => { const j = i + d; if (j < 0 || j >= list.length) return; [list[i], list[j]] = [list[j], list[i]]; redraw(); };
-    const typeSel = this._sel({ select: { options: Object.entries(types).map(([value, label]) => ({ value, label })), mode: "dropdown" } }, step.type, "Type",
-      (v) => { if (!v || v === step.type) { redraw(); return; } list[i] = { type: v, target: {}, ...(key === "conditions" ? { match: "any", states: [] } : {}) }; redraw(); });
-    return el("div", { class: "step" },
-      el("div", { class: "step-head" }, typeSel, el("div", { class: "tools" },
-        this._iconBtn(MDI.up, "Move up", () => move(-1)), this._iconBtn(MDI.down, "Move down", () => move(1)),
-        this._iconBtn(MDI.delete, "Remove", () => { list.splice(i, 1); redraw(); }))),
-      this._stepFields(key, step));
-  }
-
-  _stepFields(key, s) {
-    const f = el("div", { class: "fields" });
-    const t = s.type;
-    const firstEntity = () => (s.target?.entity_id?.length === 1 && !TARGET_KEYS.slice(1).some((k) => s.target[k]?.length) && !s.target.pool_id?.length ? s.target.entity_id[0] : null);
-    const stateField = (prop, label) => {
-      const ent = firstEntity();
-      return ent ? this._sel({ state: { entity_id: ent } }, s[prop] ?? "", label, (v) => { s[prop] = v || undefined; })
-                 : this._sel({ text: {} }, s[prop] ?? "", label, (v) => { s[prop] = v || undefined; }, { helper: "Any state when empty" });
+  _stepPanel(key, list, step, i, redraw, expanded) {
+    const panel = el("ha-expansion-panel", { class: "step", outlined: true, ".expanded": expanded, ".leftChevron": true, ".header": this._stepSummary(key, step), ".secondary": TYPES[key][step.type] });
+    const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
+    const move = (d) => { const j = i + d; if (j < 0 || j >= list.length) return; [list[i], list[j]] = [list[j], list[i]]; redraw(j); };
+    panel.append(
+      el("ha-icon-button", { slot: "icons", ".path": MDI.up, ".label": "Move up", title: "Move up", ".disabled": i === 0, onclick: stop(() => move(-1)) }),
+      el("ha-icon-button", { slot: "icons", ".path": MDI.down, ".label": "Move down", title: "Move down", ".disabled": i === list.length - 1, onclick: stop(() => move(1)) }),
+      el("ha-icon-button", { slot: "icons", ".path": MDI.delete, ".label": "Remove", title: "Remove", onclick: stop(() => { list.splice(i, 1); redraw(-1); }) }));
+    const body = el("div", { class: "step-body" });
+    const fill = () => {
+      const refreshHeader = () => { panel.header = this._stepSummary(key, list[i]); };
+      const form = this._form(this._stepSchema(key, step), CompanionPanel._toForm(step), (v) => {
+        if (v.type !== step.type) { list[i] = { type: v.type, target: {}, ...(key === "conditions" ? { match: "any", states: [] } : {}) }; redraw(i); return; }
+        const s = CompanionPanel._fromForm(v);
+        const singleBefore = this._stepSchema(key, step).length;
+        Object.keys(step).forEach((k) => delete step[k]);
+        Object.assign(step, s);
+        if (preview) preview.textContent = this._previewText(step.target);
+        refreshHeader();
+        if (this._stepSchema(key, step).length !== singleBefore || (key === "triggers" && step.type === "state")) form.schema = this._stepSchema(key, step);
+      });
+      const preview = ["state", "not_state", "number"].includes(step.type) ? el("p", { class: "preview", text: this._previewText(step.target) }) : null;
+      const extra = [];
+      if (key === "triggers" && step.type === "state") extra.push(el("p", { class: "hint", text: "With several entities, any of them starts a run. Changes to or from “unavailable” / “unknown” are ignored unless you choose them in From or To." }));
+      if (step.type === "code") extra.push(el("p", { class: "hint", text: "NetDaemon compiles all automations together: a mistake in C# stops all of them until it is fixed. Companion then shows the error at the top." }));
+      body.replaceChildren(...[form, preview, ...extra, ...(key === "actions" && step.type === "service" ? this._serviceFields(step, refreshHeader) : [])].filter(Boolean));
     };
-    const num = (prop, label) => this._sel({ number: { mode: "box", step: "any" } }, s[prop] ?? undefined, label, (v) => { s[prop] = v === "" || v == null ? null : Number(v); });
-    const dur = (prop, label, helper) => this._sel({ duration: {} }, secondsToDuration(s[prop]), label, (v) => { s[prop] = v; }, { helper });
-    const code = (prop, label, helper) => el("div", { class: "wide" }, this._sel({ text: { multiline: true } }, s[prop] || "", label, (v) => { s[prop] = v; }),
-      el("div", { class: "hint", text: helper + " NetDaemon compiles all automations together: a mistake here stops all of them until fixed; Companion then shows the error at the top." }));
-
-    if (key === "triggers") {
-      if (t === "state") f.append(this._targetField(s, "target", "Entities"), stateField("from", "From (optional)"), stateField("to", "To (optional)"), dur("for", "And stays like that for (optional)"),
-        el("div", { class: "wide hint", text: "With several entities, any of them starts a run. Changes to or from “unavailable” / “unknown” are ignored unless you choose them in From or To." }));
-      if (t === "number") f.append(this._targetField(s, "target", "Entities"), num("above", "Above"), num("below", "Below"), dur("for", "For at least (optional)"));
-      if (t === "time") f.append(this._sel({ time: {} }, s.at || "", "At", (v) => { s.at = v; }));
-      if (t === "interval") f.append(dur("every", "Every"));
-      if (t === "startup") f.append(el("div", { class: "hint wide", text: "Runs once each time NetDaemon starts, which includes after every save." }));
-    } else if (key === "conditions") {
-      const matchSel = () => this._sel({ select: { options: [{ value: "any", label: "Any of them" }, { value: "all", label: "All of them" }], mode: "dropdown" } }, s.match || "any", "Must match", (v) => { s.match = v; });
-      if (t === "state" || t === "not_state") f.append(this._targetField(s, "target", "Entities"), matchSel(),
-        this._sel({ text: { multiple: true } }, s.states?.length ? s.states : [""], t === "state" ? "State is one of" : "State is none of", (v) => { s.states = (v || []).filter((x) => x !== ""); }));
-      if (t === "number") f.append(this._targetField(s, "target", "Entities"), matchSel(), num("above", "Above"), num("below", "Below"));
-      if (t === "time") f.append(this._sel({ time: {} }, s.after || "", "After", (v) => { s.after = v; }), this._sel({ time: {} }, s.before || "", "Before", (v) => { s.before = v; }),
-        el("div", { class: "hint wide", text: "Can cross midnight, e.g. after 22:00 and before 07:00." }));
-      if (t === "code") f.append(this._sel({ text: {} }, s.label || "", "Description", (v) => { s.label = v; }), code("code", "C# expression, true or false", "Example: DateTime.Now.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday."));
-    } else {
-      if (t === "service") f.append(...this._serviceFields(s));
-      if (t === "delay") f.append(dur("seconds", "Wait for"));
-      if (t === "code") f.append(this._sel({ text: {} }, s.label || "", "Description", (v) => { s.label = v; }),
-        code("code", "C# statements", "Available: run (State, Number, Pool, Service, Trace), Ha (NetDaemon), Pools.Entities(\"id\")."));
-    }
-    return f;
+    fill();
+    panel.append(body);
+    return panel;
   }
 
   // Home Assistant's own action picker (with its target and data fields), plus pools as extra targets.
-  _serviceFields(s) {
+  _serviceFields(s, onChange) {
     s.target = s.target || {};
     const haTarget = {}; for (const k of TARGET_KEYS) if (s.target[k]?.length) haTarget[k] = s.target[k];
-    const value = { action: s.service || "", target: haTarget, data: s.data || {} };
     const out = [];
-    if (customElements.get("ha-service-control")) {
-      const sc = el("ha-service-control", { ".hass": this._hass, ".value": value, ".narrow": !!this._narrow, ".showAdvanced": true, class: "wide" });
-      sc.addEventListener("value-changed", (ev) => {
-        ev.stopPropagation();
-        const v = ev.detail.value || {};
-        s.service = v.action || v.service || "";
-        const pools = s.target.pool_id;
-        s.target = {}; for (const k of TARGET_KEYS) { const x = v.target?.[k]; if (x != null && (!Array.isArray(x) || x.length)) s.target[k] = Array.isArray(x) ? x : [x]; }
-        if (pools?.length) s.target.pool_id = pools;
-        s.data = v.data && Object.keys(v.data).length ? v.data : undefined;
-      });
-      this._selectors.add(sc);
-      out.push(el("div", { class: "wide" }, sc));
-    } else {
-      out.push(this._sel({ text: {} }, s.service || "", "Action (like light.turn_on)", (v) => { s.service = v; }), this._targetField(s, "target", "Targets"));
+    const sc = this._live_(el("ha-service-control", { ".hass": this._hass, ".value": { action: s.service || "", target: haTarget, data: s.data || {} }, ".narrow": !!this._narrow, ".showAdvanced": true }));
+    sc.addEventListener("value-changed", (ev) => {
+      ev.stopPropagation();
+      const v = ev.detail.value || {};
+      sc.value = v;
+      s.service = v.action || v.service || "";
+      const pools = s.target.pool_id;
+      s.target = {}; for (const k of TARGET_KEYS) { const x = v.target?.[k]; if (x != null && (!Array.isArray(x) || x.length)) s.target[k] = Array.isArray(x) ? x : [x]; }
+      if (pools?.length) s.target.pool_id = pools;
+      s.data = v.data && Object.keys(v.data).length ? v.data : undefined;
+      onChange();
+    });
+    out.push(sc);
+    if (this._pools.length) {
+      out.push(this._form([{ name: "pools", label: "Also on these pools", helper: "Only the entities of the action's own kind are used: light.turn_off on a pool only turns off its lights.", selector: { select: { multiple: true, mode: "dropdown", options: this._poolOptions() } } }],
+        { pools: s.target.pool_id || [] }, (v) => { if (v.pools?.length) s.target.pool_id = v.pools; else delete s.target.pool_id; onChange(); }));
     }
-    if (this._pools.length) out.push(el("div", { class: "wide" }, this._sel({ select: { options: this._poolOptions(), multiple: true, mode: "dropdown" } }, s.target.pool_id || [], "Also on these pools", (v) => { if (v?.length) s.target.pool_id = v; else delete s.target.pool_id; }),
-      el("div", { class: "hint", text: "Only the entities of the action's own kind are used (light.turn_on on a pool only reaches its lights)." })));
     return out;
   }
 
   async _save() {
     const ed = this._editing;
     const r = await this.ws({ type: "companion/save", kind: ed.kind, item: ed.item, original_id: ed.originalId });
-    if (!r.ok) { ed.problems = r.problems || ["Could not save."]; this._renderBody(); this._body.scrollIntoView(); return; }
+    if (!r.ok) { ed.problems = r.problems || ["Could not save."]; this._renderBody(); this._body.scrollIntoView({ behavior: "smooth" }); return; }
     const restart = r.deploy?.restart;
     if (ed.kind === "pool") await this._loadPools();
     this._editing = null;
-    await this._renderBody();
-    this._toast(restart && !restart.ok ? "warning" : "success", `Saved “${r.item.name}”. ${restart ? restart.message : r.deploy?.changed?.length ? "Changes are in place." : "Nothing changed."}`);
+    this._render();
+    this._toast(`Saved “${r.item.name}”. ${restart ? restart.message : r.deploy?.changed?.length ? "Changes are in place." : "Nothing changed."}`);
   }
-  _close() { this._editing = null; this._renderBody(); }
+  _close() { this._editing = null; this._render(); }
 
   _delete(kind, id, name) {
-    this._modal(`Delete ${kind}`, el("p", { text: `Delete “${name}”? Its file is removed; export it first if you may want it back.` }),
-      el("div", { class: "row" }, this._btn("Delete", async () => {
-        const r = await this.ws({ type: "companion/delete", kind, item_id: id });
-        this._closeModal();
-        if (!r.ok) { this._toast("error", (r.problems || []).join(" ")); return; }
-        if (kind === "pool") await this._loadPools();
-        this._editing = null; this._renderBody();
-      }, { danger: true, appearance: "filled" }), this._btn("Cancel", () => this._closeModal())));
+    this._modal(`Delete ${kind}?`, el("p", { text: `“${name}” will be deleted. Export it first if you may want it back.` }),
+      el("div", { class: "buttons" },
+        el("ha-button", { appearance: "plain", onclick: () => this._closeModal() }, "Cancel"),
+        el("ha-button", { variant: "danger", onclick: async () => {
+          const r = await this.ws({ type: "companion/delete", kind, item_id: id });
+          this._closeModal();
+          if (!r.ok) { this._toast((r.problems || []).join(" ")); return; }
+          if (kind === "pool") await this._loadPools();
+          this._editing = null; this._render();
+        } }, "Delete")));
   }
 
   async _preview(kind, item) {
@@ -443,27 +562,31 @@ class CompanionPanel extends HTMLElement {
   async _export(kind, id) {
     const r = await this.ws({ type: "companion/export", kind, item_id: id });
     const url = URL.createObjectURL(new Blob([r.yaml], { type: "text/yaml" }));
-    const link = el("a", { href: url, download: r.filename, style: "text-decoration:none" }, this._btn(`Download ${r.filename}`, () => {}, { primary: true, appearance: "filled" }));
-    this._modal("Export", el("p", { class: "secondary", text: kind === "automation" ? "The file includes the pools this automation uses, so it imports on any Companion." : "Import it on any Companion." }),
-      link, el("pre", { class: "code", text: r.yaml }));
+    this._modal("Export",
+      el("p", { text: kind === "automation" ? "The file includes the pools this automation uses, so it imports on any Companion." : "Import it on any Companion." }),
+      el("pre", { class: "code", text: r.yaml }),
+      el("div", { class: "buttons" }, el("a", { href: url, download: r.filename, style: "text-decoration:none" }, el("ha-button", {}, `Download ${r.filename}`))));
   }
 
   _importDialog() {
     const ta = el("textarea", { class: "import", placeholder: "Paste exported automations or pools here" });
-    const file = el("input", { type: "file", accept: ".yaml,.yml,text/yaml", onchange: async () => { ta.value = await file.files[0].text(); } });
+    const file = el("input", { type: "file", accept: ".yaml,.yml,text/yaml", style: "display:none", onchange: async () => { ta.value = await file.files[0].text(); } });
     const msg = el("div");
-    this._modal("Import", el("p", { class: "secondary", text: "Choose a .yaml file or paste its text. Automations and pools are both accepted." }), file, el("div", { style: "height:8px" }), ta, msg,
-      el("div", { class: "row", style: "margin-top:12px" }, this._btn("Import", async () => {
-        const r = await this.ws({ type: "companion/import", text: ta.value });
-        msg.replaceChildren(...(r.imported?.length ? [this._alert("success", "Imported: " + r.imported.join(", "))] : []), ...(r.problems || []).map((p) => this._alert("error", p)));
-        if (r.imported?.length) { await this._loadPools(); this._renderBody(); }
-      }, { primary: true, appearance: "filled" }), this._btn("Close", () => this._closeModal())));
+    this._modal("Import", el("p", { text: "Choose a .yaml file or paste its text. Automations and pools are both accepted." }), file,
+      el("ha-button", { appearance: "plain", onclick: () => file.click() }, "Choose file…"), el("div", { style: "height:8px" }), ta, msg,
+      el("div", { class: "buttons" },
+        el("ha-button", { appearance: "plain", onclick: () => this._closeModal() }, "Close"),
+        el("ha-button", { onclick: async () => {
+          const r = await this.ws({ type: "companion/import", text: ta.value });
+          msg.replaceChildren(...(r.imported?.length ? [this._alert("success", "Imported: " + r.imported.join(", "))] : []), ...(r.problems || []).map((p) => this._alert("error", p)));
+          if (r.imported?.length) { await this._loadPools(); this._renderBody(); }
+        } }, "Import")));
   }
 
   _modal(title, ...content) {
     this._closeModal();
     this._modalEl = el("div", { class: "modal", onclick: (e) => { if (e.target === this._modalEl) this._closeModal(); } },
-      el("div", { class: "box" }, el("div", { class: "row" }, el("h2", { text: title, style: "margin-right:auto" }), this._iconBtn(MDI.close, "Close", () => this._closeModal())), ...content.filter(Boolean)));
+      el("div", { class: "box", role: "dialog" }, el("div", { class: "top" }, el("h2", { text: title }), el("ha-icon-button", { ".path": MDI.close, ".label": "Close", onclick: () => this._closeModal() })), ...content.filter(Boolean)));
     this.shadowRoot.append(this._modalEl);
   }
   _closeModal() { this._modalEl?.remove(); this._modalEl = null; }
@@ -471,60 +594,60 @@ class CompanionPanel extends HTMLElement {
   // ---------------------------------------------------------------- pools
   async _poolList(view) {
     await this._loadPools();
-    const card = el("ha-card", {}, el("div", { class: "head" }, el("h2", { text: "Pools" }), this._btn("Import", () => this._importDialog()), this._btn("New pool", () => this._newPool(), { primary: true, appearance: "filled" })));
-    const content = el("div", { style: "padding:8px 0" });
-    content.append(el("div", { class: "secondary", style: "padding:0 16px 8px", text: "A pool is a reusable group: entities, areas, devices, floors, labels and other pools, optionally only some kinds (like lights). It stays up to date: a new light in an area is in the pool right away. Use pools in triggers, conditions, actions and C#." }));
-    if (!this._pools.length) content.append(el("div", { class: "empty", text: "No pools yet." }));
-    for (const p of this._pools) {
-      const ids = p.broken ? [] : this._resolve(p.target || {}).filter((x) => !p.domains?.length || p.domains.includes(x.split(".")[0]));
-      content.append(el("div", { class: "item" },
-        el("div", { class: "grow" }, el("div", { class: "name", text: p.name }),
-          el("div", { class: "secondary", text: p.broken || `${ids.length} entit${ids.length === 1 ? "y" : "ies"} now${p.domains?.length ? " · only " + p.domains.join(", ") : ""} · id ${p.id}` })),
-        this._btn("Edit", () => this._open("pool", p.id))));
-    }
-    card.append(content);
-    view.replaceChildren(card);
+    const items = this._pools.map((p) => {
+      const ids = p.broken ? [] : this._resolve({ pool_id: [p.id] });
+      return el("ha-md-list-item", { type: "button", onclick: () => this._open("pool", p.id) },
+        el("ha-svg-icon", { slot: "start", ".path": MDI.pool }),
+        el("div", { slot: "headline", text: p.name }),
+        el("div", { slot: "supporting-text", text: p.broken || `${ids.length} entit${ids.length === 1 ? "y" : "ies"} now${p.domains?.length ? " · only " + p.domains.join(", ") : ""} · ${p.id}` }));
+    });
+    view.replaceChildren(el("ha-card", {},
+      el("div", { class: "card-header" }, el("h2", { text: "Pools" })),
+      el("p", { class: "intro", text: "A pool is a reusable group of entities, areas, devices, floors, labels and other pools, optionally only some kinds (like lights). It stays up to date: a new light in an area is in the pool right away. Use pools in triggers, conditions, actions and C#." }),
+      items.length ? el("ha-md-list", {}, items) : el("div", { class: "empty", text: "No pools yet. Create one with “New pool”." })));
   }
-  _newPool() { this._editing = { kind: "pool", originalId: null, problems: [], item: { name: "", id: "", target: {}, domains: [] } }; this._renderBody(); }
+  _newPool() { this._editing = { kind: "pool", originalId: null, problems: [], item: { name: "", id: "", target: {}, domains: [] } }; this._render(); }
 
   _poolEditor(view) {
     const ed = this._editing, p = ed.item;
     p.target = p.target || {};
-    const idField = this._sel({ text: {} }, p.id, "Id (use it in C# as Pools.Entities(\"id\"))", (v) => { p.id = v; });
     const domains = [...new Set(Object.keys(this._hass.states).map((id) => id.split(".")[0]))].sort().map((d) => ({ value: d, label: d }));
     const members = el("div", { class: "members" });
     const drawMembers = () => {
       const ids = this._resolve(p.target).filter((x) => !p.domains?.length || p.domains.includes(x.split(".")[0]));
-      members.replaceChildren(...(ids.length ? ids.map((id) => el("span", { class: "chip", title: id, text: this._name(id) })) : [el("span", { class: "secondary", text: "Nothing in it right now." })]));
+      members.replaceChildren(...(ids.length ? ids.map((id) => el("span", { class: "chip entity", title: id, text: this._name(id) })) : [el("span", { class: "chip", text: "Nothing in it right now" })]));
     };
-    const target = this._targetField(p, "target", "Contains", { excludePool: ed.originalId || p.id });
-    target.addEventListener("value-changed", () => setTimeout(drawMembers));
-    const card = el("ha-card", {},
-      el("div", { class: "head" }, this._iconBtn(MDI.back, "Back", () => this._close()), el("h2", { text: ed.originalId ? p.name : "New pool" }),
-        ed.originalId ? this._btn("Export", () => this._export("pool", ed.originalId)) : null,
-        ed.originalId ? this._btn("Delete", () => this._delete("pool", ed.originalId, p.name), { danger: true }) : null),
-      el("div", { class: "card-content" },
-        ...ed.problems.map((x) => this._alert("error", x)),
-        el("div", { class: "fields" },
-          this._sel({ text: {} }, p.name, "Name", (v) => { p.name = v; if (!ed.originalId) { p.id = slug(v); idField.value = p.id; } }), idField,
-          target,
-          el("div", { class: "wide" }, this._sel({ select: { options: domains, multiple: true, mode: "dropdown", custom_value: true } }, p.domains || [], "Only these kinds (optional)", (v) => { p.domains = v || []; drawMembers(); }),
-            el("div", { class: "hint", text: "For example only “light”, so an area’s sensors are left out." }))),
-        el("div", { class: "section" }, el("div", { class: "section-title" }, el("h3", { text: "In this pool right now" })), members)),
-      el("div", { class: "bar" }, this._btn("Save", () => this._save(), { primary: true, appearance: "filled" }), this._btn("Cancel", () => this._close())));
+    const data = { name: p.name, id: p.id, ...CompanionPanel._toForm({ target: p.target }), domains: p.domains || [] };
+    const form = this._form([
+      { name: "name", label: "Name", required: true, selector: { text: {} } },
+      { name: "id", label: "Id", helper: "Use it in C# as Pools.Entities(\"id\").", selector: { text: {} } },
+      { name: "target", label: "Contains", selector: { target: {} } },
+      ...(this._poolOptions(ed.originalId).length ? [{ name: "pools", label: "And these pools", selector: { select: { multiple: true, mode: "dropdown", options: this._poolOptions(ed.originalId) } } }] : []),
+      { name: "domains", label: "Only these kinds (optional)", helper: "For example only “light”, so an area's sensors are left out.", selector: { select: { multiple: true, custom_value: true, mode: "dropdown", options: domains } } },
+    ], data, (v) => {
+      if (!ed.originalId && v.name !== p.name && (!p.id || p.id === slug(p.name))) v = { ...v, id: slug(v.name) };
+      p.name = v.name; p.id = v.id; p.domains = v.domains || [];
+      p.target = CompanionPanel._fromForm({ target: v.target, pools: v.pools }).target;
+      form.data = v;
+      drawMembers();
+    });
     drawMembers();
-    view.replaceChildren(card);
+    view.replaceChildren(
+      ...ed.problems.map((x) => this._alert("error", x)),
+      el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: ed.originalId ? p.name || "Pool" : "New pool" })), el("div", { class: "card-content" }, form)),
+      el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "In this pool right now" })), members));
   }
 
   // ---------------------------------------------------------------- timeline
   async _timeline(view) {
     const autos = await this.ws({ type: "companion/list", kind: "automation" });
-    this._tl = this._tl || { automation: this._timelineFilter || "", kind: "", days: 2, q: "" };
+    this._tl = this._tl || { automation: "", kind: "", days: "2", q: "" };
     if (this._timelineFilter) { this._tl.automation = this._timelineFilter; this._timelineFilter = null; }
     const f = this._tl;
-    const list = el("div", { style: "padding:4px 0" });
+    const list = el("div");
+    let typing;
     const load = async () => {
-      const recs = await this.ws({ type: "companion/traces", automation: f.automation, kind: f.kind, days: f.days, q: f.q, limit: 600 });
+      const recs = await this.ws({ type: "companion/traces", automation: f.automation || "", kind: f.kind || "", days: Number(f.days) || 2, q: f.q || "", limit: 600 });
       list.replaceChildren();
       if (!recs.length) { list.append(el("div", { class: "empty", text: "Nothing recorded for this filter yet. Runs appear here when an automation is triggered." })); return; }
       let day = "", lastRun = "";
@@ -532,28 +655,31 @@ class CompanionPanel extends HTMLElement {
         const d = new Date(r.time).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
         if (d !== day) { day = d; list.append(el("div", { class: "day", text: d })); lastRun = ""; }
         const runKey = r.automation + "#" + r.run;
-        const chips = el("div", { class: "row" }, el("span", { class: "chip", text: r.automation }));
+        const chips = el("div", { class: "chips" }, el("span", { class: "chip", text: r.automation }));
         if (r.kind === "trigger") chips.append(el("span", { class: "chip", text: "trigger" }));
         if (r.kind === "condition") chips.append(el("span", { class: "chip " + (r.passed ? "ok" : "warn"), text: r.passed ? "condition met" : "condition not met" }));
         if (r.kind === "action") chips.append(el("span", { class: "chip " + (r.dryRun ? "dry" : "ok"), text: r.dryRun ? "dry run" : "action" }));
         if (r.kind === "error") chips.append(el("span", { class: "chip bad", text: "error" }));
         const text = r.kind === "action" ? `${r.service} → ${r.entity}` : r.text;
         list.append(el("div", { class: "ev" + (lastRun && runKey !== lastRun ? " newrun" : "") }, el("time", { text: fmtTime(r.time) }),
-          el("div", {}, chips, el("div", { class: "txt", text }), r.kind === "action" && r.text && r.text !== "no data" ? el("div", { class: "secondary", text: r.text }) : null)));
+          el("div", {}, chips, el("div", { class: "txt", text }), r.kind === "action" && r.text && r.text !== "no data" ? el("div", { class: "sub", text: r.text }) : null)));
         lastRun = runKey;
       }
     };
     const names = [...new Set(autos.map((a) => a.name))];
-    let typing;
-    view.replaceChildren(
-      el("div", { class: "filters" },
-        this._sel({ select: { options: [{ value: "", label: "All automations" }, ...names.map((n) => ({ value: n, label: n }))], mode: "dropdown" } }, f.automation, "Automation", (v) => { f.automation = v || ""; load(); }),
-        this._sel({ select: { options: [["", "Everything"], ["trigger", "Triggers"], ["condition", "Conditions"], ["action", "Actions"], ["error", "Errors"]].map(([value, label]) => ({ value, label })), mode: "dropdown" } }, f.kind, "Show", (v) => { f.kind = v || ""; load(); }),
-        this._sel({ select: { options: [["1", "Today"], ["2", "2 days"], ["7", "7 days"], ["14", "14 days"]].map(([value, label]) => ({ value, label })), mode: "dropdown" } }, String(f.days), "Period", (v) => { f.days = Number(v) || 2; load(); }),
-        this._sel({ text: {} }, f.q, "Search text or entity", (v) => { f.q = v || ""; clearTimeout(typing); typing = setTimeout(load, 300); }),
-        this._btn("Clear history", () => this._modal("Clear history", el("p", { text: "Delete all recorded runs? Automations are not affected." }),
-          this._btn("Clear history", async () => { await this.ws({ type: "companion/traces/clear" }); this._closeModal(); load(); }, { danger: true, appearance: "filled" })))),
-      el("ha-card", {}, list));
+    const filters = this._form([
+      { type: "grid", name: "", schema: [
+        { name: "automation", label: "Automation", selector: { select: { mode: "dropdown", options: [{ value: "", label: "All automations" }, ...names.map((n) => ({ value: n, label: n }))] } } },
+        { name: "kind", label: "Show", selector: { select: { mode: "dropdown", options: [["", "Everything"], ["trigger", "Triggers"], ["condition", "Conditions"], ["action", "Actions"], ["error", "Errors"]].map(([value, label]) => ({ value, label })) } } },
+        { name: "days", label: "Period", selector: { select: { mode: "dropdown", options: [["1", "Today"], ["2", "2 days"], ["7", "7 days"], ["14", "14 days"]].map(([value, label]) => ({ value, label })) } } },
+      ] },
+      { name: "q", label: "Search text or entity", selector: { text: {} } },
+    ], { ...f }, (v) => { const typed = v.q !== f.q; Object.assign(f, v); clearTimeout(typing); typing = setTimeout(load, typed ? 300 : 0); });
+    view.replaceChildren(el("ha-card", {},
+      el("div", { class: "card-header" }, el("h2", { text: "Timeline" }), el("ha-button", { appearance: "plain", variant: "danger", onclick: () => this._modal("Clear history?", el("p", { text: "All recorded runs are deleted. Automations are not affected." }),
+        el("div", { class: "buttons" }, el("ha-button", { appearance: "plain", onclick: () => this._closeModal() }, "Cancel"),
+          el("ha-button", { variant: "danger", onclick: async () => { await this.ws({ type: "companion/traces/clear" }); this._closeModal(); load(); } }, "Clear history"))) }, "Clear history")),
+      el("div", { class: "filters" }, filters), list));
     await load();
   }
 
@@ -561,8 +687,12 @@ class CompanionPanel extends HTMLElement {
   async _map(view) {
     const m = await this.ws({ type: "companion/manifest" });
     const conflicted = new Set((m.conflicts || []).map((c) => c.entity));
-    const label = (ref) => (ref.includes(":") ? ref : this._name(ref));
-    const chip = (ref) => el("span", { class: "chip" + (conflicted.has(ref) ? " conf" : ""), title: ref, text: label(ref) });
+    const label = (ref) => {
+      if (!ref.includes(":")) return this._name(ref);
+      const [kind, id] = ref.split(":");
+      return this._targetText({ [{ area: "area_id", device: "device_id", floor: "floor_id", label: "label_id", pool: "pool_id" }[kind]]: [id] });
+    };
+    const chip = (ref) => el("span", { class: "chip entity" + (conflicted.has(ref) ? " conf" : ""), title: ref, text: label(ref) });
     const box = el("div");
     let filter = "";
     const draw = () => {
@@ -570,19 +700,20 @@ class CompanionPanel extends HTMLElement {
       const autos = (m.automations || []).filter((a) => !q || a.reads.concat(a.writes).some((r) => r.toLowerCase().includes(q) || label(r).toLowerCase().includes(q)));
       box.replaceChildren(
         ...(m.conflicts || []).map((c) => this._alert("error", `Conflict: ${label(c.entity)} is changed by ${c.automations.join(" and ")}.`)),
-        ...(autos.length ? autos.map((a) => el("ha-card", { header: a.name }, el("div", { class: "card-content" },
-          el("div", { class: "secondary", text: `Changes (${a.writes.length})` }), el("div", { class: "members", style: "margin-bottom:12px" }, a.writes.map(chip)),
-          el("div", { class: "secondary", text: `Reads (${a.reads.length})` }), el("div", { class: "members" }, a.reads.map(chip)))))
+        ...(autos.length ? autos.map((a) => el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: a.name })),
+          el("p", { class: "intro", text: `Changes (${a.writes.length})` }), el("div", { class: "members" }, a.writes.map(chip)),
+          el("p", { class: "intro", text: `Reads (${a.reads.length})` }), el("div", { class: "members" }, a.reads.map(chip))))
           : [el("ha-card", {}, el("div", { class: "empty", text: q ? `No automation uses “${filter}”.` : "Nothing yet. Automations appear here once NetDaemon runs them." }))]));
     };
-    view.replaceChildren(el("div", { class: "filters" }, this._sel({ text: {} }, "", "Which automations use… (entity, area:, pool:)", (v) => { filter = v || ""; draw(); })), box);
+    view.replaceChildren(el("ha-card", {}, el("div", { class: "filters", style: "padding-bottom:16px" },
+      this._form([{ name: "q", label: "Which automations use… (entity, area, pool)", selector: { text: {} } }], { q: "" }, (v) => { filter = v.q || ""; draw(); }))), box);
     draw();
   }
 
   // ---------------------------------------------------------------- status
   async _status(view) {
     const [st, nd] = await Promise.all([this.ws({ type: "companion/status" }), this.ws({ type: "companion/netdaemon" })]);
-    const kv = (pairs) => el("dl", { class: "kv" }, pairs.flatMap(([k, v]) => [el("dt", { text: k }), el("dd", { text: v ?? "—" })]));
+    const rows = (pairs) => el("div", { class: "kv" }, pairs.map(([k, v]) => el("div", { class: "row" }, el("span", { class: "label", text: k }), el("span", { class: "value", text: v ?? "—" }))));
     const dep = st.deploy || {};
     const logBox = el("div", { class: "log", text: "…" });
     let important = true;
@@ -596,21 +727,20 @@ class CompanionPanel extends HTMLElement {
       logBox.scrollTop = logBox.scrollHeight;
     };
     const problems = Object.entries(st.problems || {});
+    const btn = (label, onclick, disabled) => el("ha-button", { appearance: "plain", ".disabled": !!disabled, onclick }, label);
     view.replaceChildren(
-      el("ha-card", { header: "Companion" }, el("div", { class: "card-content" },
-        kv([["Version", st.version], ["Automations", String(st.automations)], ["Pools", String(st.pools)], ["NetDaemon folder", st.netdaemon_folder],
-          ["Last deploy", dep.time ? `${fmtWhen(dep.time)} · ${dep.reason}` : "—"], ["Changed", dep.error ? "failed: " + dep.error : dep.changed ? (dep.changed.length ? `${dep.changed.length} file(s)` : "nothing") : "—"]]),
-        ...problems.map(([id, errs]) => this._alert("warning", `${id}: ${errs.join(" ")}`)),
-        el("div", { class: "row", style: "margin-top:12px" }, this._btn("Redeploy now", async () => { const r = await this.ws({ type: "companion/deploy" }); this._toast("info", r.changed?.length ? `${r.changed.length} file(s) updated. ${r.restart?.message || ""}` : "Everything was already up to date."); this._renderBody(); })))),
-      el("ha-card", { header: "NetDaemon" }, el("div", { class: "card-content" },
-        nd.found ? kv([["Add-on", nd.slug], ["State", nd.state], ["Version", nd.version], ["App folder", nd.folder + (nd.configured ? " ✓" : ` (should be ${nd.expected_folder})`)], ["App assembly", nd.assembly || "empty (source mode) ✓"]])
-          : el("div", { class: "secondary", text: nd.message || "The NetDaemon V6 add-on is not installed." }),
-        el("div", { class: "row", style: "margin-top:12px" },
-          this._btn("Point NetDaemon here", () => this._ndAction("configure"), { disabled: !nd.found || nd.configured }),
-          this._btn("Restart NetDaemon", () => this._ndAction("restart"), { disabled: !nd.found })))),
-      el("ha-card", {}, el("div", { class: "head" }, el("h2", { text: "NetDaemon log" }),
-        this._sel({ boolean: {} }, true, "Only errors, warnings and traces", (v) => { important = v; loadLog(); }), this._btn("Refresh", () => loadLog())),
-        el("div", { class: "card-content" }, logBox)));
+      el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Companion" })),
+        rows([["Version", st.version], ["Automations", String(st.automations)], ["Pools", String(st.pools)], ["NetDaemon folder", st.netdaemon_folder],
+          ["Last deploy", dep.time ? `${fmtWhen(dep.time)} · ${dep.reason}` : "—"], ["Changed files", dep.error ? "failed: " + dep.error : dep.changed ? String(dep.changed.length) : "—"]]),
+        problems.length ? el("div", { class: "card-content" }, problems.map(([id, errs]) => this._alert("warning", `${id}: ${errs.join(" ")}`))) : null,
+        el("div", { class: "actions" }, btn("Redeploy now", async () => { const r = await this.ws({ type: "companion/deploy" }); this._toast(r.changed?.length ? `${r.changed.length} file(s) updated. ${r.restart?.message || ""}` : "Everything was already up to date."); this._renderBody(); }))),
+      el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "NetDaemon" })),
+        nd.found ? rows([["Add-on", nd.slug], ["State", nd.state], ["Version", nd.version], ["App folder", nd.folder + (nd.configured ? " ✓" : ` (should be ${nd.expected_folder})`)], ["App assembly", nd.assembly || "empty (source mode) ✓"]])
+          : el("p", { class: "intro", text: nd.message || "The NetDaemon V6 add-on is not installed." }),
+        el("div", { class: "actions" }, btn("Point NetDaemon here", () => this._ndAction("configure"), !nd.found || nd.configured), btn("Restart NetDaemon", () => this._ndAction("restart"), !nd.found))),
+      el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "NetDaemon log" })),
+        el("div", { class: "filters", style: "padding-bottom:8px" }, this._form([{ name: "important", label: "Only errors, warnings and traces", selector: { boolean: {} } }], { important: true }, (v) => { important = v.important; loadLog(); })),
+        logBox));
     loadLog();
   }
 }
