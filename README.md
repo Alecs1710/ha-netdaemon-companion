@@ -41,8 +41,22 @@ them from GitHub and keeps them up to date. No terminal needed.
 
 ## Update
 
-Automatic. Companion checks GitHub every 6 hours, and when there is a new version it downloads it and
+Automatic. Companion checks GitHub every 6 hours, and when there is a new **release** it downloads it and
 restarts NetDaemon. To update right away, restart Companion.
+
+Companion's **Version** option chooses what runs at home:
+- `latest` (default): the newest release.
+- A release such as `v0.1.0`: stay on it, or roll back to it.
+- A branch such as `main`: try unreleased work.
+
+### Publishing a release
+
+1. Set `version` in `companion/config.yaml` to the new number, e.g. `0.2.0`, and add an entry to
+   `companion/CHANGELOG.md`.
+2. Push a tag with the same number: `git tag v0.2.0 && git push origin v0.2.0`.
+
+The Release workflow tests it, checks that the tag matches the add-on version, and publishes the GitHub
+release. HA then offers the Companion update, and Companion installs the new automations.
 
 Don't edit files in `/config/ha-netdaemon-companion` on the HA box: Companion stops updating if it finds
 local edits. Change them on GitHub instead.

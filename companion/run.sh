@@ -3,7 +3,7 @@
 # and restarts NetDaemon when they change (NetDaemon compiles them at start-up).
 
 REPOSITORY=$(bashio::config 'repository')
-BRANCH=$(bashio::config 'branch')
+VERSION=$(bashio::config 'version')
 FOLDER=$(bashio::config 'folder')
 CHECK_EVERY_HOURS=$(bashio::config 'check_every_hours')
 RESTART_NETDAEMON=$(bashio::config 'restart_netdaemon')
@@ -12,6 +12,20 @@ TARGET="/homeassistant/${FOLDER}"          # this add-on's view of HA's /config
 NETDAEMON_FOLDER="/config/${FOLDER}/netdaemon" # the same folder, as NetDaemon sees it
 
 git config --global --add safe.directory '*'
+git config --global advice.detachedHead false
+
+# The git ref to install: the newest release tag (vX.Y.Z) for "latest", otherwise the tag or
+# branch named in the "version" option (e.g. v0.2.0 to roll back, or main for unreleased work).
+resolve_ref() {
+    if [[ "${VERSION}" != "latest" ]]; then
+        echo "${VERSION}"
+        return
+    fi
+    git ls-remote --tags --refs "${REPOSITORY}" 'v*' 2>/dev/null \
+        | sed 's#.*refs/tags/##' \
+        | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+        | sort -V | tail -n 1
+}
 
 find_netdaemon() {
     if bashio::config.has_value 'netdaemon_addon'; then
@@ -42,13 +56,20 @@ check_netdaemon_settings() {
 # Sets CHANGED=true when the folder now holds a different commit than before.
 sync_repository() {
     CHANGED=false
+    local ref
+    ref=$(resolve_ref)
+    if [[ -z "${ref}" ]]; then
+        bashio::log.error "No release found in ${REPOSITORY}. Publish one on GitHub, or set version to a branch such as main."
+        return 1
+    fi
     if [[ ! -d "${TARGET}/.git" ]]; then
         if [[ -e "${TARGET}" ]] && [[ -n "$(ls -A "${TARGET}")" ]]; then
             bashio::log.error "${TARGET} exists but is not managed by Companion. Remove or rename it, or choose another folder."
             return 1
         fi
-        bashio::log.info "Downloading ${REPOSITORY} (${BRANCH}) into /config/${FOLDER} ..."
-        git clone --quiet --depth 1 --branch "${BRANCH}" "${REPOSITORY}" "${TARGET}" || return 1
+        bashio::log.info "Downloading ${REPOSITORY} (${ref}) into /config/${FOLDER} ..."
+        git clone --quiet --depth 1 --branch "${ref}" "${REPOSITORY}" "${TARGET}" || return 1
+        INSTALLED="${ref}"
         CHANGED=true
         return 0
     fi
@@ -63,10 +84,11 @@ sync_repository() {
 
     local before after
     before=$(git -C "${TARGET}" rev-parse HEAD)
-    git -C "${TARGET}" fetch --quiet --depth 1 origin "${BRANCH}" || return 1
+    git -C "${TARGET}" fetch --quiet --depth 1 origin "${ref}" || return 1
     git -C "${TARGET}" reset --quiet --hard FETCH_HEAD || return 1
     after=$(git -C "${TARGET}" rev-parse HEAD)
     [[ "${before}" != "${after}" ]] && CHANGED=true
+    INSTALLED="${ref}"
     return 0
 }
 
@@ -76,7 +98,7 @@ update() {
         bashio::log.warning "Update failed; NetDaemon keeps running the previous version."
         return
     fi
-    bashio::log.info "Automations at: $(git -C "${TARGET}" log -1 --format='%h %s (%cr)')"
+    bashio::log.info "Automations at ${INSTALLED}: $(git -C "${TARGET}" log -1 --format='%h %s (%cr)')"
 
     slug=$(find_netdaemon)
     if [[ -z "${slug}" ]]; then

@@ -1,0 +1,37 @@
+name: Release
+
+# Push a tag like v0.2.0 to publish a release. Companion installs the newest release by default.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Tag matches the Companion add-on version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          addon=$(sed -n 's/^version: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' companion/config.yaml)
+          if [ "$tag" != "$addon" ]; then
+            echo "Tag v$tag does not match version \"$addon\" in companion/config.yaml"; exit 1
+          fi
+      - name: Test
+        run: dotnet test ha-netdaemon-companion.slnx
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prev=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          range="${prev:+$prev..}${GITHUB_REF_NAME}"
+          { echo "## Changes"; git log "$range" --no-merges --format='- %s'; } > notes.md
+          gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --notes-file notes.md --verify-tag
