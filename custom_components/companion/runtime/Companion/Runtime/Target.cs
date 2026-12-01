@@ -39,8 +39,11 @@ public sealed record Target(
     public override string ToString() => string.Join(", ", Describe());
 }
 
-/// <summary>An entity with where it belongs, for resolving targets.</summary>
-public sealed record EntityInfo(string Id, string? Area, string? Device, string? Floor, IReadOnlyList<string> Labels)
+/// <summary>
+/// An entity with where it belongs, for resolving targets. <paramref name="Auxiliary"/>: a settings or
+/// diagnostic entity, or a hidden one; areas, devices, floors and labels leave these out, as in Home Assistant.
+/// </summary>
+public sealed record EntityInfo(string Id, string? Area, string? Device, string? Floor, IReadOnlyList<string> Labels, bool Auxiliary = false)
 {
     public string Domain => Id[..Math.Max(0, Id.IndexOf('.', StringComparison.Ordinal))];
 }
@@ -126,10 +129,10 @@ public static class TargetResolver
         var found = new SortedSet<string>(target.Entities, StringComparer.Ordinal);
         foreach (var e in all)
         {
-            if ((e.Area is { } a && target.Areas.Contains(a))
+            if (!e.Auxiliary && ((e.Area is { } a && target.Areas.Contains(a))
                 || (e.Device is { } d && target.Devices.Contains(d))
                 || (e.Floor is { } f && target.Floors.Contains(f))
-                || e.Labels.Any(target.Labels.Contains))
+                || e.Labels.Any(target.Labels.Contains)))
             {
                 found.Add(e.Id);
             }

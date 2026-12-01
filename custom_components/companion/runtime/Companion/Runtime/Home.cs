@@ -1,5 +1,8 @@
 #nullable enable
 using System.Reactive.Linq;
+using System.Text.Json;
+using NetDaemon.Client;
+using NetDaemon.Client.HomeAssistant.Model;
 using NetDaemon.HassModel;
 using NetDaemon.HassModel.Entities;
 
@@ -32,12 +35,17 @@ public sealed class HaHome : IHome
 {
     private static readonly TimeSpan RegistryCacheTime = TimeSpan.FromSeconds(30);
     private readonly IHaContext _ha;
-    private readonly Lock _gate = new();
-    private (DateTime At, IReadOnlyList<EntityInfo> Entities)? _cache;
+    // Shared by all automations, so the registry is read at most once per RegistryCacheTime.
+    private static readonly Lock Gate = new();
+    private static (DateTime At, IReadOnlyList<EntityInfo> Entities)? _cache;
+    private readonly IHomeAssistantRunner? _runner;
 
-    public HaHome(IHaContext ha)
+    /// <param name="services">Used to reach Home Assistant's entity registry, which says which entities are
+    /// settings or diagnostics (NetDaemon's own registration does not).</param>
+    public HaHome(IHaContext ha, IServiceProvider? services = null)
     {
         _ha = ha;
+        _runner = services?.GetService(typeof(IHomeAssistantRunner)) as IHomeAssistantRunner;
         StateChanges = ha.StateAllChanges().Select(c => new StateChangeInfo(c.Entity.EntityId, c.Old?.State, c.New?.State));
     }
 
@@ -47,13 +55,14 @@ public sealed class HaHome : IHome
 
     public IReadOnlyList<EntityInfo> AllEntities()
     {
-        lock (_gate)
+        lock (Gate)
         {
             if (_cache is { } c && DateTime.UtcNow - c.At < RegistryCacheTime)
             {
                 return c.Entities;
             }
 
+            var auxiliary = AuxiliaryEntities();
             var list = _ha.GetAllEntities().Select(e =>
             {
                 var reg = e.Registration;
@@ -61,12 +70,53 @@ public sealed class HaHome : IHome
                 var labels = (reg?.Labels ?? []).Select(l => l.Id)
                     .Concat(reg?.Device?.Labels?.Select(l => l.Id) ?? [])
                     .Where(id => !string.IsNullOrEmpty(id)).Select(id => id!).Distinct().ToList();
-                return new EntityInfo(e.EntityId, area?.Id, reg?.Device?.Id, area?.Floor?.Id, labels);
+                return new EntityInfo(e.EntityId, area?.Id, reg?.Device?.Id, area?.Floor?.Id, labels, auxiliary.Contains(e.EntityId));
             }).ToList();
             _cache = (DateTime.UtcNow, list);
             return list;
         }
     }
+
+    /// <summary>
+    /// Entities that are settings (entity_category: config), diagnostics or hidden. Like Home Assistant, an
+    /// area, device, floor or label does not include them; naming them as entities still does.
+    /// </summary>
+    private HashSet<string> AuxiliaryEntities()
+    {
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        var connection = _runner?.CurrentConnection;
+        if (connection is null)
+        {
+            return result;
+        }
+
+        try
+        {
+            var task = connection.SendCommandAndReturnResponseRawAsync(new CommandMessage { Type = "config/entity_registry/list" }, CancellationToken.None);
+            if (!Task.Run(async () => await task.ConfigureAwait(false)).Wait(TimeSpan.FromSeconds(10)) || task.Result is not { ValueKind: JsonValueKind.Array } list)
+            {
+                return result;
+            }
+
+            foreach (var e in list.EnumerateArray())
+            {
+                if (e.TryGetProperty("entity_id", out var id) && id.GetString() is { } entityId
+                    && (IsSet(e, "entity_category") || IsSet(e, "hidden_by")))
+                {
+                    result.Add(entityId);
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // Without the registry every entity counts; better than none.
+        }
+
+        return result;
+    }
+
+    private static bool IsSet(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && v.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined);
 
     public void CallService(string domain, string service, IReadOnlyList<string> entityIds, IReadOnlyDictionary<string, object?>? data) =>
         _ha.CallService(domain, service, entityIds.Count > 0 ? ServiceTarget.FromEntities(entityIds) : null, data);

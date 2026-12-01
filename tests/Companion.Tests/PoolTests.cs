@@ -81,6 +81,16 @@ public class PoolTests
     }
 
     [Fact]
+    public void Areas_and_devices_leave_out_settings_and_diagnostic_entities_but_named_ones_count()
+    {
+        _home.Registry.Add(new EntityInfo("switch.plug", null, "plug", null, []));
+        _home.Registry.Add(new EntityInfo("switch.plug_led", null, "plug", null, [], Auxiliary: true));
+        _home.Registry.Add(new EntityInfo("sensor.plug_signal", null, "plug", null, [], Auxiliary: true));
+        Assert.Equal(["switch.plug"], Resolve(Target.Of(devices: ["plug"])));
+        Assert.Equal(["switch.plug", "switch.plug_led"], Resolve(Target.Of(devices: ["plug"], entities: ["switch.plug_led"])));
+    }
+
+    [Fact]
     public void A_pool_trigger_fires_for_any_member()
     {
         using var a = new TestAutomation(_home, _clock, _hub, t => t.StateOf(Target.Of(pools: ["doors"]), to: "on"));

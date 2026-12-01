@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+
+- **Fixed: the panel looked broken on Home Assistant 2026.11** (lists showed as plain text, the "New" button was a bare "+"). Home Assistant renamed the list and button elements Companion borrowed; Companion now draws those itself, in your theme's colors, and only uses Home Assistant controls that stay put (cards, forms, pickers, buttons, switches).
+- **Pool editor redone as a plain list.** Add an entity, device, area, floor, label or **pool** with the buttons under the list, as many of each as you like. Each one shows what it covers. For devices, areas and pools, tap a kind ("light 2", "switch 1") to keep only that kind. **Leave out** works the same way.
+- **Fixed: counts didn't match Home Assistant.** Like Home Assistant, a device, area, floor or label no longer includes settings, diagnostic or hidden entities (a smart plug is its switch and power sensor, not also its LED, firmware and signal entities). This applies to the preview and to your running automations. Entities you add one by one are always included.
+
 ## 1.1.0
 
 - **Pools are built from rows.** Add as many rows as you like, each with any mix of entities, areas, devices, floors, labels and other pools, and each optionally narrowed to some kinds (e.g. only the lights of an area, plus a few switches, plus another pool).

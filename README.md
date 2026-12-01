@@ -37,9 +37,11 @@ Companion add-on and remove this repository from the add-on store's repositories
   - Conditions: state, number (any of / all of), time window, C# expression.
   - Actions: any Home Assistant action, wait, C# code.
   - **Preview code** shows the generated NetDaemon C#.
-- **Pools:** a pool is made of rows. Each row can hold any number of entities, areas, devices, floors,
-  labels and other pools, and can be narrowed to some kinds ("only light"). **Leave out** rows take
-  entities back out. The editor shows what each row covers and what is in the pool right now.
+- **Pools:** a list of entities, devices, areas, floors, labels and other pools, as many of each as you
+  like. Devices, areas and pools can be limited to some kinds (tap "light" to keep only lights).
+  **Leave out** takes things back out. The editor shows what each one covers and the pool right now.
+  - Like Home Assistant, a device, area, floor or label leaves out settings, diagnostic and hidden
+    entities; add one as an entity to include it anyway.
   - Use pools in any target field.
   - An action on a pool only reaches entities of its own kind: `light.turn_off` on a pool only turns off
     its lights.

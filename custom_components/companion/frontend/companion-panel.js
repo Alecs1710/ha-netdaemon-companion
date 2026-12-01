@@ -1,5 +1,5 @@
 // Companion panel: build NetDaemon automations and pools with Home Assistant's own building blocks
-// (hass-tabs-subpage, ha-form, ha-expansion-panel, ha-md-list, ha-service-control, ha-fab), and see what
+// (hass-tabs-subpage, ha-card, ha-form, ha-selector, ha-expansion-panel, ha-service-control), and see what
 // they did and why. Talks to the integration over Home Assistant's websocket.
 
 const MDI = {
@@ -21,6 +21,11 @@ const MDI = {
   trigger: "M11,15H6L13,1V9H18L11,23V15Z",
   condition: "M12,2L1,21H23M12,6L19.53,19H4.47M11,10V14H13V10M11,16V18H13V16",
   action: "M8,5.14V19.14L19,12.14L8,5.14Z",
+  entity: "M11,13.5V21.5H3V13.5H11M12,2L17.5,11H6.5L12,2M17.5,13C20,13 22,15 22,17.5C22,20 20,22 17.5,22C15,22 13,20 13,17.5C13,15 15,13 17.5,13Z",
+  area: "M20 2H4C2.9 2 2 2.9 2 4V20C2 21.11 2.9 22 4 22H20C21.11 22 22 21.11 22 20V4C22 2.9 21.11 2 20 2M4 6L6 4H10.9L4 10.9V6M4 13.7L13.7 4H18.6L4 18.6V13.7M20 18L18 20H13.1L20 13.1V18M20 10.3L10.3 20H5.4L20 5.4V10.3Z",
+  device: "M3 6H21V4H3C1.9 4 1 4.9 1 6V18C1 19.1 1.9 20 3 20H7V18H3V6M13 12H9V13.78C8.39 14.33 8 15.11 8 16C8 16.89 8.39 17.67 9 18.22V20H13V18.22C13.61 17.67 14 16.88 14 16S13.61 14.33 13 13.78V12M11 17.5C10.17 17.5 9.5 16.83 9.5 16S10.17 14.5 11 14.5 12.5 15.17 12.5 16 11.83 17.5 11 17.5M22 8H16C15.5 8 15 8.5 15 9V19C15 19.5 15.5 20 16 20H22C22.5 20 23 19.5 23 19V9C23 8.5 22.5 8 22 8M21 18H17V10H21V18Z",
+  floor: "M12,3L2,12H5V20H19V12H22L12,3M10,8H14V18H12V10H10V8Z",
+  label: "M17.63,5.84C17.27,5.33 16.67,5 16,5H5A2,2 0 0,0 3,7V17A2,2 0 0,0 5,19H16C16.67,19 17.27,18.66 17.63,18.15L22,12L17.63,5.84Z",
   refresh: "M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z",
 };
 const TABS = [
@@ -38,6 +43,12 @@ const SECTIONS = [
   ["actions", "Actions", "Done in order.", "Add action", MDI.action],
 ];
 const TARGET_KEYS = ["entity_id", "device_id", "area_id", "floor_id", "label_id"];
+// What a pool member can be: [key in the target, name, icon, Home Assistant selector to pick one].
+const MEMBER_KINDS = [
+  ["entity_id", "Entity", MDI.entity, { entity: {} }], ["device_id", "Device", MDI.device, { device: {} }],
+  ["area_id", "Area", MDI.area, { area: {} }], ["floor_id", "Floor", MDI.floor, { floor: {} }],
+  ["label_id", "Label", MDI.label, { label: {} }], ["pool_id", "Pool", MDI.pool, null],
+];
 
 // Home Assistant loads its editor controls lazily; loading the automation editor makes them available.
 async function loadHaElements() {
@@ -94,9 +105,25 @@ ha-card{display:block;margin-bottom:16px}
 .card-header{display:flex;align-items:center;gap:8px;padding:12px 16px}
 .card-header h2{margin:0;font-size:var(--ha-font-size-xl,20px);font-weight:var(--ha-font-weight-normal,400);flex:1}
 .intro{color:var(--secondary-text-color);padding:0 16px 12px;margin:0}
-ha-md-list{padding:0;background:transparent;--md-list-container-color:transparent;border-radius:var(--c-radius)}
-ha-md-list-item{--md-list-item-leading-space:16px;--md-list-item-trailing-space:12px}
-ha-md-list-item ha-svg-icon[slot="start"]{color:var(--secondary-text-color)}
+.list{display:flex;flex-direction:column;padding-bottom:8px}
+.item{display:flex;align-items:center;gap:16px;padding:10px 12px 10px 16px;min-height:52px;box-sizing:border-box;cursor:pointer;outline:none}
+.item:hover,.item:focus-visible{background:var(--c-tint)}
+.item-icon{color:var(--secondary-text-color);flex:none}
+.item-text{flex:1;min-width:0}
+.item-head{font-size:16px;line-height:24px;color:var(--primary-text-color);overflow-wrap:anywhere}
+.item-sub{font-size:14px;line-height:20px;color:var(--secondary-text-color);display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.item-end{flex:none;display:flex;align-items:center}
+.fab{display:inline-flex;align-items:center;gap:12px;height:56px;padding:0 20px 0 16px;border:none;border-radius:16px;background:var(--primary-color);color:var(--text-primary-color,#fff);font:inherit;font-size:14px;font-weight:500;letter-spacing:.1px;cursor:pointer;box-shadow:0 3px 5px -1px rgba(0,0,0,.2),0 6px 10px rgba(0,0,0,.14)}
+.fab:hover{filter:brightness(1.08)}
+.member{display:flex;align-items:center;gap:12px;padding:8px 4px 8px 16px;border-top:1px solid var(--c-outline)}
+.member:first-child{border-top:none}
+.member .item-icon{align-self:flex-start;margin-top:2px}
+.member .filters{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+button.chip{border:1px solid var(--c-outline);background:transparent;cursor:pointer;font:inherit;font-size:12px;line-height:20px}
+button.chip.on{background:color-mix(in srgb,var(--primary-color) 18%,transparent);color:var(--primary-color);border-color:transparent}
+.add-bar{display:flex;gap:8px;flex-wrap:wrap;padding:12px 16px 16px;border-top:1px solid var(--c-outline)}
+.picker{padding:12px 16px 0;display:flex;gap:8px;align-items:center}
+.picker ha-selector{flex:1}
 .chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .chip{display:inline-flex;align-items:center;font-size:12px;font-weight:500;line-height:20px;padding:0 8px;border-radius:10px;background:var(--c-tint);color:var(--secondary-text-color);white-space:nowrap}
 .chip.ok{background:color-mix(in srgb,var(--success-color,#43a047) 15%,transparent);color:var(--success-color,#43a047)}
@@ -182,6 +209,7 @@ class CompanionPanel extends HTMLElement {
     try { await loadHaElements(); } catch (e) { console.warn("Companion: could not preload Home Assistant controls", e); }
     this._tab = this._tabFromRoute();
     await this._loadPools();
+    try { this._labels = Object.fromEntries((await this.ws({ type: "config/label_registry/list" })).map((l) => [l.label_id, l])); } catch { this._labels = {}; }
     this._ready = true;
     this._render();
     this._startTimer();
@@ -230,7 +258,7 @@ class CompanionPanel extends HTMLElement {
   }
 
   _fab() {
-    const fab = (label, path, onclick) => el("ha-fab", { slot: "fab", ".label": label, extended: true, onclick }, el("ha-svg-icon", { slot: "icon", ".path": path }));
+    const fab = (label, path, onclick) => el("button", { slot: "fab", class: "fab", onclick }, el("ha-svg-icon", { ".path": path }), label);
     if (this._editing) return fab("Save", MDI.save, () => this._save());
     if (this._tab === "automations") return fab("New automation", MDI.plus, () => this._newAutomation());
     if (this._tab === "pools") return fab("New pool", MDI.plus, () => this._newPool());
@@ -287,6 +315,13 @@ class CompanionPanel extends HTMLElement {
     f.addEventListener("value-changed", (ev) => { ev.stopPropagation(); f.data = ev.detail.value; onChange(ev.detail.value); });
     return f;
   }
+  // A clickable list row in the style of Home Assistant's lists (drawn here: HA renames its list elements).
+  _item({ icon, head, sub, end, onclick }) {
+    return el("div", { class: "item", role: "button", tabindex: 0, onclick, onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) onclick(); } },
+      el("ha-svg-icon", { class: "item-icon", ".path": icon }),
+      el("div", { class: "item-text" }, el("div", { class: "item-head", text: head }), el("div", { class: "item-sub" }, sub)),
+      end ? el("div", { class: "item-end", onclick: (e) => e.stopPropagation() }, end) : null);
+  }
   _name(id) { return this._hass.states[id]?.attributes?.friendly_name || id; }
   _poolOptions(exclude) { return this._pools.filter((p) => !p.broken && p.id !== exclude).map((p) => ({ value: p.id, label: p.name })); }
 
@@ -299,7 +334,7 @@ class CompanionPanel extends HTMLElement {
       ...(t.area_id || []).map((id) => `${h.areas?.[id]?.name || id} (area)`),
       ...(t.device_id || []).map((id) => `${h.devices?.[id]?.name_by_user || h.devices?.[id]?.name || id} (device)`),
       ...(t.floor_id || []).map((id) => `${h.floors?.[id]?.name || id} (floor)`),
-      ...(t.label_id || []).map((id) => `label ${id}`),
+      ...(t.label_id || []).map((id) => `${this._labels?.[id]?.name || id} (label)`),
       ...(t.pool_id || []).map((id) => `${this._pools.find((p) => p.id === id)?.name || id} (pool)`),
     ];
     return parts.length ? (parts.length > 3 ? `${parts.slice(0, 3).join(", ")} +${parts.length - 3}` : parts.join(", ")) : "…";
@@ -311,6 +346,8 @@ class CompanionPanel extends HTMLElement {
     const h = this._hass, out = new Set(target.entity_id || []);
     const areaOf = (e) => e.area_id || h.devices?.[e.device_id]?.area_id;
     for (const [id, e] of Object.entries(h.entities || {})) {
+      // Like Home Assistant: an area, device, floor or label leaves out settings, diagnostic and hidden entities.
+      if (e.entity_category || e.hidden) continue;
       const area = areaOf(e);
       const labels = [...(e.labels || []), ...(h.devices?.[e.device_id]?.labels || [])];
       if ((area && target.area_id?.includes(area)) || (e.device_id && target.device_id?.includes(e.device_id)) ||
@@ -417,21 +454,18 @@ class CompanionPanel extends HTMLElement {
   async _automationList(view) {
     const list = await this.ws({ type: "companion/list", kind: "automation" });
     const items = list.map((a) => {
-      const sw = el("ha-switch", { slot: "end", ".checked": !!a.enabled && !a.broken, ".disabled": !!a.broken, title: a.enabled ? "Enabled" : "Disabled", onclick: (e) => e.stopPropagation() });
+      const sw = el("ha-switch", { ".checked": !!a.enabled && !a.broken, ".disabled": !!a.broken, title: a.enabled ? "Enabled" : "Disabled", onclick: (e) => e.stopPropagation() });
       sw.addEventListener("change", (e) => this._setEnabled(a.id, e.target.checked));
       const chips = [];
       if (a.broken) chips.push(el("span", { class: "chip bad", text: "cannot read file" }));
       if (a.dry_run) chips.push(el("span", { class: "chip dry", text: "dry run" }));
       if (a.problems?.length) chips.push(el("span", { class: "chip bad", text: `${a.problems.length} problem${a.problems.length > 1 ? "s" : ""}` }));
-      return el("ha-md-list-item", { type: "button", onclick: () => this._open("automation", a.id) },
-        el("ha-svg-icon", { slot: "start", ".path": MDI.robot }),
-        el("div", { slot: "headline", text: a.name }),
-        el("div", { slot: "supporting-text", class: "chips" }, chips, a.broken ? null : `${a.triggers} trigger${a.triggers === 1 ? "" : "s"} · ${a.conditions} condition${a.conditions === 1 ? "" : "s"} · ${a.actions} action${a.actions === 1 ? "" : "s"}`),
-        sw);
+      return this._item({ icon: MDI.robot, head: a.name, end: sw, onclick: () => this._open("automation", a.id),
+        sub: [chips, a.broken ? null : `${a.triggers} trigger${a.triggers === 1 ? "" : "s"} · ${a.conditions} condition${a.conditions === 1 ? "" : "s"} · ${a.actions} action${a.actions === 1 ? "" : "s"}`] });
     });
     view.replaceChildren(el("ha-card", {},
       el("div", { class: "card-header" }, el("h2", { text: "Automations" })),
-      items.length ? el("ha-md-list", {}, items) : el("div", { class: "empty", text: "No automations yet. Create one with “New automation”, or import a file." })));
+      items.length ? el("div", { class: "list" }, items) : el("div", { class: "empty", text: "No automations yet. Create one with “New automation”, or import a file." })));
   }
   async _setEnabled(id, enabled) {
     const r = await this.ws({ type: "companion/get", kind: "automation", item_id: id });
@@ -610,33 +644,51 @@ class CompanionPanel extends HTMLElement {
   _closeModal() { this._modalEl?.remove(); this._modalEl = null; }
 
   // ---------------------------------------------------------------- pools
+  // Stored as rows ({target, only}); edited as a flat list of members, one thing each.
+  static _members(rows) {
+    const out = [];
+    for (const r of rows || []) for (const [k] of MEMBER_KINDS) for (const id of r.target?.[k] || []) out.push({ key: k, id, only: [...(r.only || [])] });
+    return out;
+  }
+  static _rows(members) { return members.map((m) => ({ target: { [m.key]: [m.id] }, ...(m.only?.length ? { only: m.only } : {}) })); }
+
+  _memberName(m) {
+    const h = this._hass;
+    if (m.key === "entity_id") return this._name(m.id);
+    if (m.key === "area_id") return h.areas?.[m.id]?.name || m.id;
+    if (m.key === "device_id") return h.devices?.[m.id]?.name_by_user || h.devices?.[m.id]?.name || m.id;
+    if (m.key === "floor_id") return h.floors?.[m.id]?.name || m.id;
+    if (m.key === "label_id") return this._labels?.[m.id]?.name || m.id;
+    return this._pools.find((p) => p.id === m.id)?.name || m.id;
+  }
+
   async _poolList(view) {
     await this._loadPools();
     const items = this._pools.map((p) => {
       const ids = p.broken ? [] : this._resolvePool(p, new Set([p.id]));
-      const rows = (p.include || []).length, left = (p.exclude || []).length;
-      return el("ha-md-list-item", { type: "button", onclick: () => this._open("pool", p.id) },
-        el("ha-svg-icon", { slot: "start", ".path": MDI.pool }),
-        el("div", { slot: "headline", text: p.name }),
-        el("div", { slot: "supporting-text", text: p.broken || `${ids.length} entit${ids.length === 1 ? "y" : "ies"} now · ${rows} row${rows === 1 ? "" : "s"}${left ? ` · ${left} left out` : ""} · ${p.id}` }));
+      const n = CompanionPanel._members(p.include).length, left = CompanionPanel._members(p.exclude).length;
+      return this._item({ icon: MDI.pool, head: p.name, onclick: () => this._open("pool", p.id),
+        sub: p.broken || `${ids.length} entit${ids.length === 1 ? "y" : "ies"} · ${n} member${n === 1 ? "" : "s"}${left ? ` · ${left} left out` : ""}` });
     });
     view.replaceChildren(el("ha-card", {},
       el("div", { class: "card-header" }, el("h2", { text: "Pools" })),
-      el("p", { class: "intro", text: "A pool is a reusable list of entities, built from rows of entities, areas, devices, floors, labels and other pools, minus anything you leave out. It stays up to date: a new light in an area is in the pool right away. Use pools in triggers, conditions, actions, other pools and C#." }),
-      items.length ? el("ha-md-list", {}, items) : el("div", { class: "empty", text: "No pools yet. Create one with “New pool”." })));
+      el("p", { class: "intro", text: "A pool is a reusable list of entities. Add entities, devices, areas, floors, labels and other pools to it, as many of each as you like; take things out under “Leave out”. It stays up to date: a new light in an area is in the pool right away. Use pools in triggers, conditions, actions, other pools and C#." }),
+      items.length ? el("div", { class: "list" }, items) : el("div", { class: "empty", text: "No pools yet. Create one with “New pool”." })));
   }
-  _newPool() { this._editing = { kind: "pool", originalId: null, problems: [], item: { name: "", id: "", include: [{ target: {} }], exclude: [] } }; this._render(); }
+  _newPool() { this._editing = { kind: "pool", originalId: null, problems: [], item: { name: "", id: "", include: [], exclude: [] } }; this._render(); }
 
   _poolEditor(view) {
     const ed = this._editing, p = ed.item;
-    p.include = p.include || []; p.exclude = p.exclude || [];
+    ed.members = ed.members || { include: CompanionPanel._members(p.include), exclude: CompanionPanel._members(p.exclude) };
+    const sync = () => { p.include = CompanionPanel._rows(ed.members.include); p.exclude = CompanionPanel._rows(ed.members.exclude); };
     const self = () => new Set([p.id, ed.originalId].filter(Boolean));
-    const members = el("div", { class: "members" });
-    const drawMembers = () => {
+    const result = el("div", { class: "members" });
+    const drawResult = () => {
+      sync();
       const ids = this._resolvePool(p, self());
-      members.replaceChildren(
+      result.replaceChildren(
         el("p", { class: "count", text: `${ids.length} entit${ids.length === 1 ? "y" : "ies"}` }),
-        el("div", { class: "chips" }, ids.length ? ids.map((id) => el("span", { class: "chip entity", title: id, text: this._name(id) })) : el("span", { class: "chip", text: "Nothing in it right now" })));
+        el("div", { class: "chips" }, ids.length ? ids.map((id) => el("span", { class: "chip entity", title: id, text: this._name(id) })) : el("span", { class: "chip", text: "Nothing in it yet" })));
     };
     const details = this._form([
       { name: "name", label: "Name", required: true, selector: { text: {} } },
@@ -646,55 +698,76 @@ class CompanionPanel extends HTMLElement {
       p.name = v.name; p.id = v.id;
       details.data = v;
     });
-    drawMembers();
+    drawResult();
     view.replaceChildren(
       ...ed.problems.map((x) => this._alert("error", x)),
       el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: ed.originalId ? p.name || "Pool" : "New pool" })), el("div", { class: "card-content" }, details)),
-      this._poolRows(p, "include", "Contains", "Everything any of these rows covers is in the pool. Add as many rows as you like, of any kind.", "Add row", self, drawMembers),
-      this._poolRows(p, "exclude", "Leave out", "Optional. Anything these rows cover is taken out, even if a row above includes it.", "Add exclusion", self, drawMembers),
-      el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "In this pool right now" })), members));
+      this._memberCard(ed.members.include, "Contains", "Everything these cover is in the pool.", self, drawResult),
+      this._memberCard(ed.members.exclude, "Leave out", "Optional. Anything these cover is taken out of the pool, even if something above includes it.", self, drawResult),
+      el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "In this pool right now" })), result));
   }
 
-  // One card of pool rows; each row is a target (with pools) and optionally only some kinds.
-  _poolRows(p, key, title, help, addLabel, self, changed) {
-    const list = p[key];
-    const domains = [...new Set(Object.keys(this._hass.states).map((id) => id.split(".")[0]))].sort().map((d) => ({ value: d, label: d }));
-    const box = el("div", { class: "rows" });
+  // A card with a flat list of members (one entity, device, area, floor, label or pool each) and buttons to add more.
+  _memberCard(list, title, help, self, changed) {
+    const body = el("div");
+    const picker = el("div");
     const draw = () => {
-      box.replaceChildren(...list.map((row, i) => {
-        const poolOpts = this._poolOptions().filter((o) => !self().has(o.value));
-        const summary = el("div", { class: "row-summary" });
-        const sum = () => {
-          const n = this._resolveRow(row, self()).length;
-          const empty = !Object.values(row.target || {}).some((v) => v?.length);
-          summary.replaceChildren(el("span", { class: "row-title", text: empty ? "Choose what this row covers" : `${this._targetText(row.target)}${row.only?.length ? ` · only ${row.only.join(", ")}` : ""}` }),
-            el("span", { class: "row-count", text: `${n} entit${n === 1 ? "y" : "ies"}` }));
-        };
-        sum();
-        const data = { ...CompanionPanel._toForm({ target: row.target }), only: row.only || [] };
-        const form = this._form([
-          { name: "target", label: "Entities, areas, devices, floors or labels", selector: { target: {} } },
-          ...(poolOpts.length ? [{ name: "pools", label: "Pools", selector: { select: { multiple: true, mode: "dropdown", options: poolOpts } } }] : []),
-          { name: "only", label: "Only these kinds (optional)", helper: "Narrows this row, e.g. only “light” of an area.", selector: { select: { multiple: true, custom_value: true, mode: "dropdown", options: domains } } },
-        ], data, (v) => {
-          row.target = CompanionPanel._fromForm({ target: v.target, pools: v.pools }).target;
-          if (v.only?.length) row.only = v.only; else delete row.only;
-          sum(); changed();
-        });
-        return el("div", { class: "row-box" },
-          el("div", { class: "row-head" }, summary,
-            el("ha-icon-button", { ".path": MDI.delete, ".label": "Remove row", title: "Remove row", onclick: () => { list.splice(i, 1); draw(); changed(); } })),
-          form);
-      }));
-      if (!list.length) box.append(el("p", { class: "hint", text: key === "include" ? "Add at least one row." : "Nothing is left out." }));
+      body.replaceChildren(...list.map((m, i) => this._memberRow(m, self, () => { list.splice(i, 1); draw(); changed(); }, changed)));
+      if (!list.length) body.append(el("p", { class: "intro", text: "Nothing here yet. Add something below." }));
     };
+    const pick = (kind) => {
+      const [key, name, , selector] = kind;
+      const options = this._poolOptions().filter((o) => !self().has(o.value));
+      const sel = this._live_(el("ha-selector", {
+        ".hass": this._hass, ".label": `Choose ${name.toLowerCase()}`,
+        ".selector": selector || { select: { mode: "dropdown", options } },
+      }));
+      sel.addEventListener("value-changed", (ev) => {
+        ev.stopPropagation();
+        const v = ev.detail.value;
+        if (!v) return;
+        if (!list.some((m) => m.key === key && m.id === v)) list.push({ key, id: v, only: [] });
+        picker.replaceChildren(); draw(); changed();
+      });
+      picker.replaceChildren(el("div", { class: "picker" }, sel,
+        el("ha-icon-button", { ".path": MDI.close, ".label": "Cancel", title: "Cancel", onclick: () => picker.replaceChildren() })));
+    };
+    const hasOtherPools = () => this._poolOptions().some((o) => !self().has(o.value));
     draw();
     return el("ha-card", {},
       el("div", { class: "card-header" }, el("h2", { text: title })),
       el("p", { class: "intro", text: help }),
-      el("div", { class: "card-content" }, box,
-        el("ha-button", { class: "add", appearance: "filled", variant: "neutral", size: "small", onclick: () => { list.push({ target: {} }); draw(); } },
-          el("ha-svg-icon", { slot: "start", ".path": MDI.plus }), addLabel)));
+      body, picker,
+      el("div", { class: "add-bar" }, MEMBER_KINDS.map((kind) => {
+        const disabled = kind[0] === "pool_id" && !hasOtherPools();
+        return el("ha-button", { appearance: "filled", variant: "neutral", size: "small", ".disabled": disabled,
+          title: disabled ? "Create another pool first" : `Add ${kind[1].toLowerCase()}`, onclick: () => !disabled && pick(kind) },
+          el("ha-svg-icon", { slot: "start", ".path": MDI.plus }), kind[1]);
+      })));
+  }
+
+  _memberRow(m, self, remove, changed) {
+    const kind = MEMBER_KINDS.find((k) => k[0] === m.key);
+    const text = el("div", { class: "item-text" });
+    const draw = () => {
+      // What this member covers before and after its "only" filter, by kind.
+      const all = this._resolve({ [m.key]: [m.id] }, self());
+      const counts = {};
+      for (const id of all) { const d = id.split(".")[0]; counts[d] = (counts[d] || 0) + 1; }
+      const n = this._resolveRow({ target: { [m.key]: [m.id] }, only: m.only }, self()).length;
+      const domains = Object.keys(counts).sort();
+      const filters = m.key !== "entity_id" && domains.length > 1 ? el("div", { class: "filters" },
+        el("span", { class: "item-sub", text: "Only:" }),
+        domains.map((d) => el("button", { class: `chip${m.only.includes(d) ? " on" : ""}`, title: m.only.includes(d) ? `Stop limiting to ${d}` : `Only ${d}`,
+          onclick: () => { m.only = m.only.includes(d) ? m.only.filter((x) => x !== d) : [...m.only, d]; draw(); changed(); } }, `${d} ${counts[d]}`))) : null;
+      text.replaceChildren(...[
+        el("div", { class: "item-head", text: this._memberName(m) }),
+        el("div", { class: "item-sub", text: `${kind[1]}${m.key === "entity_id" ? ` · ${m.id}` : ` · ${n} entit${n === 1 ? "y" : "ies"}${m.only.length ? ` (only ${m.only.join(", ")})` : ""}`}` }),
+        filters].filter(Boolean));
+    };
+    draw();
+    return el("div", { class: "member" }, el("ha-svg-icon", { class: "item-icon", ".path": kind[2] }), text,
+      el("ha-icon-button", { ".path": MDI.delete, ".label": "Remove", title: "Remove", onclick: remove }));
   }
 
   // ---------------------------------------------------------------- timeline

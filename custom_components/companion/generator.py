@@ -497,8 +497,8 @@ namespace Companion.Automations;
 [NetDaemonApp(Id = {cs_string("companion." + d["id"])})]
 public sealed class {cls} : CompanionAutomation
 {{
-    public {cls}(IHaContext ha, IScheduler scheduler, ILogger<{cls}> log)
-        : base(new HaHome(ha), scheduler, log, {cs_string(d["name"])}, dryRun: {"true" if d["dry_run"] else "false"})
+    public {cls}(IHaContext ha, IScheduler scheduler, ILogger<{cls}> log, IServiceProvider services)
+        : base(new HaHome(ha, services), scheduler, log, {cs_string(d["name"])}, dryRun: {"true" if d["dry_run"] else "false"})
     {{
         Ha = ha;
         Declare(reads: {cs_string_array(unique(reads))}, writes: {cs_string_array(unique(writes))});
