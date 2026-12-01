@@ -8,6 +8,7 @@ add-on and no build step on your side.
 
 | Path | What | Deployed to HA? |
 |---|---|---|
+| `companion/` | The Companion add-on: syncs automations from GitHub (GUI later) | as an add-on |
 | `netdaemon/` | All automation code and its YAML settings. The NetDaemon add-on points here. | **Yes** |
 | `netdaemon/Charging/` | Smart charging for the plugs (first automation) | yes |
 | `dev/Automations.csproj` | Builds `netdaemon/` locally for editors and tests | no |
@@ -18,30 +19,33 @@ Source mode compiles **every** `.cs` file under its folder, so nothing but autom
 
 ## Install (once)
 
-1. **NetDaemon add-on.** Settings → Add-ons → Add-on store → ⋮ → Repositories → add
-   `https://github.com/net-daemon/homeassistant-addon`, then install **NetDaemon V6 (.NET 10)**. Don't start it yet.
-2. **Get this repo onto HA.** Open the **Terminal & SSH** add-on and run:
-   ```sh
-   git clone https://github.com/Alecs1710/ha-netdaemon-companion /config/ha-netdaemon-companion
-   ```
-3. **Point NetDaemon at it.** On the NetDaemon add-on's Configuration tab:
+Two add-ons: **NetDaemon** runs your automations, and **Companion** (from this repository) downloads
+them from GitHub and keeps them up to date. No terminal needed.
+
+1. **Add both repositories.** Go to Settings → Add-ons → Add-on store → ⋮ → Repositories and add:
+   - `https://github.com/net-daemon/homeassistant-addon`
+   - `https://github.com/Alecs1710/ha-netdaemon-companion`
+2. **Install NetDaemon V6 (.NET 10).** On its Configuration tab:
    - `app_config_folder`: `/config/ha-netdaemon-companion/netdaemon`
    - `app_assembly`: leave **empty**. Empty selects source mode.
-4. **Create two toggles** (Settings → Devices & services → Helpers → Create helper → Toggle):
+
+   Don't start it yet.
+3. **Create two toggles** (Settings → Devices & services → Helpers → Create helper → Toggle):
    - `Carga NetDaemon Activa` → `input_boolean.carga_netdaemon_activa`. This is the engine on/off switch.
      Leave it **off** for now.
    - `Carga NetDaemon Dry Run` → `input_boolean.carga_netdaemon_dry_run`. Turn it **on**.
+4. **Install Companion and start it.** Its log shows it downloading the automations into
+   `/config/ha-netdaemon-companion`. It warns if NetDaemon's settings from step 2 are wrong.
 5. **Start NetDaemon** and open its Log tab. You should see the apps being compiled, then
    `Charging app started: 5 plugs, 4 devices, DRY-RUN`.
 
 ## Update
 
-```sh
-git -C /config/ha-netdaemon-companion pull
-```
+Automatic. Companion checks GitHub every 6 hours, and when there is a new version it downloads it and
+restarts NetDaemon. To update right away, restart Companion.
 
-Then restart the NetDaemon add-on. Don't edit files under `/config/ha-netdaemon-companion` on the HA box;
-change them here instead. Local edits make `git pull` fail.
+Don't edit files in `/config/ha-netdaemon-companion` on the HA box: Companion stops updating if it finds
+local edits. Change them on GitHub instead.
 
 ## Charging: trying it safely
 

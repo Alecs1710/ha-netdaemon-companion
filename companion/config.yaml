@@ -1,0 +1,30 @@
+name: Companion
+version: "0.1.0"
+slug: companion
+description: Installs and updates your NetDaemon automations from GitHub. The debugging GUI comes later.
+url: https://github.com/Alecs1710/ha-netdaemon-companion
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: auto
+init: false
+# Restarting the NetDaemon add-on after an update needs the manager role.
+hassio_api: true
+hassio_role: manager
+# Your Home Assistant config folder, where the automations are kept (/config/<folder> for NetDaemon).
+map:
+  - homeassistant_config:rw
+options:
+  repository: https://github.com/Alecs1710/ha-netdaemon-companion
+  branch: main
+  folder: ha-netdaemon-companion
+  check_every_hours: 6
+  restart_netdaemon: true
+schema:
+  repository: url
+  branch: str
+  folder: match(^[A-Za-z0-9._-]+$)
+  check_every_hours: int(0,168)
+  restart_netdaemon: bool
+  netdaemon_addon: str?
