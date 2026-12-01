@@ -103,6 +103,20 @@ class StoreTests(unittest.TestCase):
         self.assertIn('pools["living_lights"]', (self.store.generated / "Pools.cs").read_text())
         self.assertEqual([], self.store.deploy("again").changed)  # nothing changed the second time
 
+    def test_saving_only_makes_changes_pending_until_applied(self):
+        self.store.save("pool", POOL)
+        self.store.save("automation", AUTOMATION)
+        pending = self.store.pending()
+        self.assertEqual({"what": "Companion update", "change": "new runtime"}, pending[0])
+        self.assertIn({"what": "Lights off at night", "change": "added or turned on"}, pending)
+        self.assertFalse(self.store.generated.exists() and any(self.store.generated.iterdir()))  # nothing written
+        self.store.deploy("apply")
+        self.assertEqual([], self.store.pending())
+        self.store.save("automation", {**AUTOMATION, "enabled": False}, original_id="lights_off_at_night")
+        self.assertEqual([{"what": "Lights off at night", "change": "turned off"}], self.store.pending())
+        self.store.save("automation", {**AUTOMATION, "dry_run": True}, original_id="lights_off_at_night")
+        self.assertEqual([{"what": "Lights off at night", "change": "changed"}], self.store.pending())
+
     def test_deploy_reports_problems_instead_of_generating(self):
         (self.store.automations / "broken.yaml").write_text("name: Broken\ntriggers: []\nactions: []\n")
         result = self.store.deploy("test")

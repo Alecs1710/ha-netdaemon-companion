@@ -1,8 +1,8 @@
 """Companion: build NetDaemon automations and pools in Home Assistant, and see what they do and why.
 
 Adds a sidebar panel built from Home Assistant's own controls. Automations and pools are YAML files in
-/config/companion; Companion generates NetDaemon C# from them into /config/companion/netdaemon (NetDaemon's
-app folder) and restarts NetDaemon when something changed.
+/config/companion. Saving only changes those files; the changes stay pending until you apply them. Applying
+generates NetDaemon C# into /config/companion/netdaemon (NetDaemon's app folder) and restarts NetDaemon.
 """
 
 from __future__ import annotations
@@ -40,6 +40,9 @@ class Companion:
         self.supervisor = Supervisor(hass)
         self.last_deploy: dict[str, Any] = {}
 
+    async def pending(self) -> list[dict]:
+        return await self.hass.async_add_executor_job(self.store.pending)
+
     async def deploy(self, reason: str, restart: bool = True) -> dict[str, Any]:
         result = dataclasses.asdict(await self.hass.async_add_executor_job(self.store.deploy, reason))
         result["restart"] = None
@@ -75,7 +78,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         config={"version": companion.version},
     )
     _register_commands(hass)
-    hass.async_create_task(companion.deploy(f"Companion {companion.version} started"))
+    # Nothing is written to NetDaemon's folder here: a Companion update shows up as a pending change.
+    hass.async_create_task(companion.pending())
     return True
 
 
@@ -96,7 +100,7 @@ def _register_commands(hass: HomeAssistant) -> None:
     hass.data[f"{DOMAIN}_commands"] = True
     for command in (
         ws_status, ws_netdaemon, ws_netdaemon_action, ws_netdaemon_log, ws_list, ws_get, ws_save, ws_delete,
-        ws_export, ws_import, ws_preview, ws_traces, ws_traces_clear, ws_manifest, ws_deploy,
+        ws_export, ws_import, ws_preview, ws_traces, ws_traces_clear, ws_manifest, ws_pending, ws_apply,
     ):
         websocket_api.async_register_command(hass, command)
 
@@ -111,9 +115,10 @@ def _run(hass: HomeAssistant, func, *args):
 async def ws_status(hass, connection, msg):
     c = _companion(hass)
     counts = await _run(hass, lambda: (len(list(c.store.automations.glob("*.yaml"))), len(list(c.store.pools.glob("*.yaml")))))
+    pending = await c.pending()
     connection.send_result(msg["id"], {
         "version": c.version, "deploy": c.last_deploy, "netdaemon_folder": NETDAEMON_FOLDER,
-        "automations": counts[0], "pools": counts[1], "problems": c.store.problems,
+        "automations": counts[0], "pools": counts[1], "problems": c.store.problems, "pending": pending,
     })
 
 
@@ -128,8 +133,12 @@ async def ws_netdaemon(hass, connection, msg):
 @websocket_api.require_admin
 @websocket_api.async_response
 async def ws_netdaemon_action(hass, connection, msg):
-    sup = _companion(hass).supervisor
+    c = _companion(hass)
+    sup = c.supervisor
     try:
+        if msg["action"] == "configure":
+            # NetDaemon restarts with Companion's folder, so it should hold the current automations.
+            await c.deploy("Pointed NetDaemon at Companion", restart=False)
         action = {"configure": sup.configure, "restart": lambda: sup.restart(force=True), "start": sup.start}[msg["action"]]
         connection.send_result(msg["id"], {"ok": True, "message": await action()})
     except SupervisorError as e:
@@ -171,7 +180,7 @@ async def ws_get(hass, connection, msg):
 
 @websocket_api.websocket_command({
     vol.Required("type"): "companion/save", vol.Required("kind"): KIND, vol.Required("item"): dict,
-    vol.Optional("original_id"): vol.Any(str, None), vol.Optional("deploy", default=True): bool,
+    vol.Optional("original_id"): vol.Any(str, None),
 })
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -181,8 +190,7 @@ async def ws_save(hass, connection, msg):
     if problems:
         connection.send_result(msg["id"], {"ok": False, "problems": problems, "item": item})
         return
-    result = await c.deploy(f"Saved {msg['kind']} '{item['name']}'", restart=msg["deploy"])
-    connection.send_result(msg["id"], {"ok": True, "item": item, "deploy": result})
+    connection.send_result(msg["id"], {"ok": True, "item": item, "pending": await c.pending()})
 
 
 @websocket_api.websocket_command({vol.Required("type"): "companion/delete", vol.Required("kind"): KIND, vol.Required("item_id"): str})
@@ -194,7 +202,7 @@ async def ws_delete(hass, connection, msg):
     if problems:
         connection.send_result(msg["id"], {"ok": False, "problems": problems})
         return
-    connection.send_result(msg["id"], {"ok": True, "deploy": await c.deploy(f"Deleted {msg['kind']} '{msg['item_id']}'")})
+    connection.send_result(msg["id"], {"ok": True, "pending": await c.pending()})
 
 
 @websocket_api.websocket_command({vol.Required("type"): "companion/export", vol.Required("kind"): KIND, vol.Required("item_id"): str})
@@ -211,8 +219,7 @@ async def ws_export(hass, connection, msg):
 async def ws_import(hass, connection, msg):
     c = _companion(hass)
     imported, problems = await _run(hass, c.store.import_text, msg["text"])
-    result = await c.deploy(f"Imported {len(imported)} item(s)") if imported else None
-    connection.send_result(msg["id"], {"ok": bool(imported) and not problems, "imported": imported, "problems": problems, "deploy": result})
+    connection.send_result(msg["id"], {"ok": bool(imported) and not problems, "imported": imported, "problems": problems, "pending": await c.pending()})
 
 
 @websocket_api.websocket_command({vol.Required("type"): "companion/preview", vol.Required("kind"): KIND, vol.Required("item"): dict})
@@ -259,8 +266,17 @@ async def ws_manifest(hass, connection, msg):
     connection.send_result(msg["id"], await _run(hass, _companion(hass).store.read_manifest))
 
 
-@websocket_api.websocket_command({vol.Required("type"): "companion/deploy"})
+@websocket_api.websocket_command({vol.Required("type"): "companion/pending"})
 @websocket_api.require_admin
 @websocket_api.async_response
-async def ws_deploy(hass, connection, msg):
-    connection.send_result(msg["id"], await _companion(hass).deploy("Redeploy requested"))
+async def ws_pending(hass, connection, msg):
+    c = _companion(hass)
+    connection.send_result(msg["id"], {"pending": await c.pending(), "problems": c.store.problems})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "companion/apply"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_apply(hass, connection, msg):
+    """Write the pending changes to NetDaemon's folder and restart NetDaemon (asked for in the panel)."""
+    connection.send_result(msg["id"], await _companion(hass).deploy("Applied from the panel"))

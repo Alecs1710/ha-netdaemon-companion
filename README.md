@@ -52,8 +52,11 @@ Companion add-on and remove this repository from the add-on store's repositories
   each action. Filter by automation and search.
 - **Map:** which automation reads or changes what, with **conflicts** (two automations changing the same
   entity) highlighted.
-- **Status:** versions, the last deploy, NetDaemon's settings and log, **Redeploy now** and
-  **Restart NetDaemon**.
+- **Pending changes:** saving never restarts NetDaemon. Saved changes (and Companion updates) wait until
+  you click **Review and apply…** in the notice at the top, which lists them and asks before restarting
+  NetDaemon. You stay where you are while saving and applying.
+- **Status:** versions, pending changes, the last apply, NetDaemon's settings and log, **Review and
+  apply…** and **Restart NetDaemon**.
 
 ### What lives where (in `/config/companion`)
 

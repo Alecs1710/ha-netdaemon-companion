@@ -257,33 +257,38 @@ class Store:
     def _sha(path: pathlib.Path) -> str:
         return hashlib.sha256(path.read_bytes()).hexdigest()
 
-    def _write_if_changed(self, path: pathlib.Path, text: str, changed: list[str], label: str) -> None:
-        if not path.exists() or path.read_text(encoding="utf-8") != text:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
-            changed.append(label)
+    def _write_if_changed(self, path: pathlib.Path, text: str, changed: list[str], label: str, dry_run: bool = False) -> None:
+        existed = path.exists()
+        if not existed or path.read_text(encoding="utf-8") != text:
+            if not dry_run:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            changed.append(label if existed else f"{label} (added)")
 
-    def sync_runtime(self) -> list[str]:
+    def sync_runtime(self, dry_run: bool = False) -> list[str]:
         changed = []
         wanted = {p.relative_to(self.runtime_source) for p in self.runtime_source.rglob("*.cs")}
         for rel in sorted(wanted):
             src, dst = self.runtime_source / rel, self.runtime / rel
             if not dst.exists() or self._sha(dst) != self._sha(src):
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(src, dst)
                 changed.append(f"runtime/{rel}")
+                if not dry_run:
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(src, dst)
         if self.runtime.exists():
             for dst in self.runtime.rglob("*"):
                 if dst.is_file() and dst.relative_to(self.runtime) not in wanted:
-                    dst.unlink()
                     changed.append(f"runtime/{dst.relative_to(self.runtime)} (removed)")
+                    if not dry_run:
+                        dst.unlink()
         return changed
 
-    def generate_all(self) -> tuple[list[str], dict[str, list[str]]]:
+    def generate_all(self, dry_run: bool = False) -> tuple[list[str], dict[str, list[str]]]:
         changed: list[str] = []
         problems: dict[str, list[str]] = {}
         wanted: set[str] = set()
-        self.generated.mkdir(parents=True, exist_ok=True)
+        if not dry_run:
+            self.generated.mkdir(parents=True, exist_ok=True)
 
         pools = []
         for p in self.list_pools():
@@ -299,7 +304,7 @@ class Store:
                 problems[f"pool:{p['id']}"] = errs
             else:
                 valid_pools.append(p)
-        self._write_if_changed(self.generated / "Pools.cs", generator.generate_pools(valid_pools), changed, "automations/Pools.cs")
+        self._write_if_changed(self.generated / "Pools.cs", generator.generate_pools(valid_pools), changed, "automations/Pools.cs", dry_run)
         wanted.add("Pools.cs")
         valid_ids = {p["id"] for p in valid_pools}
 
@@ -317,23 +322,58 @@ class Store:
                 continue
             name = f"{d['id']}.cs"
             wanted.add(name)
-            self._write_if_changed(self.generated / name, generator.generate(d, f"companion/automations/{path.name}"), changed, f"automations/{name}")
+            self._write_if_changed(self.generated / name, generator.generate(d, f"companion/automations/{path.name}"), changed, f"automations/{name}", dry_run)
         for target in self.generated.glob("*"):
             if target.name not in wanted:
-                target.unlink()
                 changed.append(f"automations/{target.name} (removed)")
+                if not dry_run:
+                    target.unlink()
         self.problems = problems
         return changed, problems
 
-    def deploy(self, reason: str) -> DeployResult:
+    def deploy(self, reason: str, dry_run: bool = False) -> DeployResult:
+        """Bring NetDaemon's folder in line with the YAML. dry_run: only report what would change."""
         now = datetime.datetime.now().astimezone().isoformat()
         try:
-            self.ensure_folders()
-            changed = self.sync_runtime()
-            more, problems = self.generate_all()
+            if not dry_run:
+                self.ensure_folders()
+            changed = self.sync_runtime(dry_run)
+            more, problems = self.generate_all(dry_run)
             return DeployResult(now, reason, changed + more, problems)
         except OSError as e:
             return DeployResult(now, reason, error=str(e))
+
+    def pending(self) -> list[dict]:
+        """Saved changes NetDaemon does not run yet, for people: [{what, change}], e.g.
+        {"what": "Lights off at night", "change": "changed"}."""
+        result = self.deploy("pending", dry_run=True)
+        if result.error:
+            return [{"what": "NetDaemon's folder", "change": f"cannot be read: {result.error}"}]
+        names = {}
+        for path in self.automations.glob("*.yaml"):
+            try:
+                names[path.stem] = str(self._read(path).get("name") or path.stem)
+            except (OSError, ValueError, yaml.YAMLError):
+                names[path.stem] = path.stem
+        out, runtime = [], False
+        for label in result.changed:
+            change = "removed" if label.endswith("(removed)") else "added" if label.endswith("(added)") else "changed"
+            if label.startswith("runtime/"):
+                runtime = True
+                continue
+            file = label.split("/", 1)[1].split(" ")[0]
+            if file == "Pools.cs":
+                out.append({"what": "Pools", "change": "changed"})
+                continue
+            item_id = file.removesuffix(".cs")
+            if change == "removed" and item_id in names:
+                change = "turned off"
+            elif change == "added" and item_id in names:
+                change = "added or turned on"
+            out.append({"what": names.get(item_id, item_id), "change": change})
+        if runtime:
+            out.insert(0, {"what": "Companion update", "change": "new runtime"})
+        return out
 
     # ------------------------------------------------------------ traces
 

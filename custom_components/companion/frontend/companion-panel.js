@@ -214,10 +214,14 @@ class CompanionPanel extends HTMLElement {
     this._render();
     this._startTimer();
   }
-  // Refresh lists and status every 20 s while shown (never while editing or in a dialog).
+  // Every 20 s refresh the notices at the top (NetDaemon state, pending changes); the page itself is only
+  // rebuilt on the Status tab, so nothing you are looking at or editing jumps.
   _startTimer() {
     if (this._timer) return;
-    this._timer = setInterval(() => { if (!this._editing && !this._modalEl && ["automations", "timeline", "status"].includes(this._tab)) this._renderBody(); }, 20000);
+    this._timer = setInterval(() => {
+      if (this._modalEl) return;
+      if (!this._editing && this._tab === "status") this._renderBody(); else this._refreshBanners();
+    }, 20000);
   }
   disconnectedCallback() { clearInterval(this._timer); this._timer = null; }
   connectedCallback() { if (this._ready) this._startTimer(); }
@@ -236,8 +240,8 @@ class CompanionPanel extends HTMLElement {
       ".tabs": TABS.map(([path, name, iconPath]) => ({ path: `${prefix}/${path}`, name, iconPath })),
       ".mainPage": !ed, ".backCallback": ed ? () => this._close() : undefined,
     }));
-    const icons = this._toolbarIcons();
-    if (icons.length) page.append(el("div", { slot: "toolbar-icon", class: "toolbar-icons" }, icons));
+    this._toolbarEl = el("div", { slot: "toolbar-icon", class: "toolbar-icons" }, this._toolbarIcons());
+    page.append(this._toolbarEl);
     this._body = el("div", { class: "content" });
     page.append(this._body);
     const fab = this._fab();
@@ -267,10 +271,10 @@ class CompanionPanel extends HTMLElement {
 
   async _renderBody() {
     const body = this._body;
-    const banners = el("div");
+    this._bannerBox = el("div");
     const view = el("div");
-    body.replaceChildren(banners, view);
-    this._banners(banners);
+    body.replaceChildren(this._bannerBox, view);
+    this._refreshBanners();
     try {
       if (this._editing?.kind === "automation") this._automationEditor(view);
       else if (this._editing?.kind === "pool") this._poolEditor(view);
@@ -289,21 +293,71 @@ class CompanionPanel extends HTMLElement {
     return el("ha-alert", { "alert-type": type }, text, action ? el("div", { class: "alert-action" }, el("ha-button", { size: "small", onclick: action[1] }, action[0])) : null);
   }
 
-  async _banners(box) {
-    let nd, log;
-    try { [nd, log] = await Promise.all([this.ws({ type: "companion/netdaemon" }), this.ws({ type: "companion/netdaemon/log" })]); } catch { return; }
+  async _refreshBanners() {
+    const box = this._bannerBox;
+    if (!box) return;
+    let nd, log, pend;
+    try {
+      [nd, log, pend] = await Promise.all([this.ws({ type: "companion/netdaemon" }), this.ws({ type: "companion/netdaemon/log" }), this.ws({ type: "companion/pending" })]);
+    } catch { return; }
+    this._pending = pend.pending || [];
     const out = [];
+    const restarting = this._restartingUntil && Date.now() < this._restartingUntil;
+    if (restarting) out.push(this._alert("info", "NetDaemon is restarting with your changes. Your automations are back in a few seconds; any problem shows up here."));
     if (nd.available === false) out.push(this._alert("info", nd.message));
     else if (!nd.found) out.push(this._alert("warning", "NetDaemon is not installed. Add the repository https://github.com/net-daemon/homeassistant-addon in the add-on store and install “NetDaemon V6 (.NET 10)”."));
     else if (!nd.configured) out.push(this._alert("warning", `NetDaemon looks in ${nd.folder || "?"}${nd.assembly ? " and uses " + nd.assembly : ""}, so it does not run your automations.`, ["Point NetDaemon here", () => this._ndAction("configure")]));
-    else if (nd.state !== "started") out.push(this._alert("warning", "NetDaemon is stopped, so your automations are not running.", ["Start", () => this._ndAction("start")]));
-    if (log?.compile_error) out.push(el("ha-alert", { "alert-type": "error", title: "NetDaemon could not compile your automations, so none of them run" }, "Usually a C# block has a mistake:", el("pre", { class: "code", text: log.compile_error })));
+    else if (nd.state !== "started" && !restarting) out.push(this._alert("warning", "NetDaemon is stopped, so your automations are not running.", ["Start", () => this._ndAction("start")]));
+    if (this._pending.length) {
+      const n = this._pending.length;
+      out.push(this._alert("info", `${n} saved change${n === 1 ? " is" : "s are"} not running yet: ${this._pending.slice(0, 3).map((c) => `${c.what} (${c.change})`).join(", ")}${n > 3 ? ` and ${n - 3} more` : ""}.`,
+        ["Review and apply…", () => this._applyDialog()]));
+    }
+    if (log?.compile_error && !restarting) out.push(el("ha-alert", { "alert-type": "error", title: "NetDaemon could not compile your automations, so none of them run" }, "Usually a C# block has a mistake:", el("pre", { class: "code", text: log.compile_error })));
     box.replaceChildren(...out);
   }
-  async _ndAction(action) {
+  async _ndAction(action, confirmed = false) {
+    if (!confirmed && action !== "start") {
+      const text = action === "configure"
+        ? "NetDaemon's app folder is set to Companion's folder, your saved automations (including pending changes) are written there, and NetDaemon restarts. Apps NetDaemon ran from its old folder stop."
+        : "All your Companion automations stop for a few seconds, and timers that were running start over.";
+      this._modal(action === "configure" ? "Point NetDaemon here?" : "Restart NetDaemon?", el("p", { text }),
+        el("div", { class: "buttons" }, el("ha-button", { appearance: "plain", onclick: () => this._closeModal() }, "Cancel"),
+          el("ha-button", { onclick: () => { this._closeModal(); this._ndAction(action, true); } }, action === "configure" ? "Point and restart" : "Restart")));
+      return;
+    }
     const r = await this.ws({ type: "companion/netdaemon/action", action });
     this._toast(r.message);
-    setTimeout(() => this._renderBody(), 4000);
+    if (r.ok && action !== "start") this._watchRestart(); else setTimeout(() => this._refreshBanners(), 4000);
+    if (this._tab === "status" && !this._editing) setTimeout(() => this._renderBody(), 4000);
+  }
+  // While NetDaemon restarts, check the notices every few seconds (compile errors show up as soon as they happen).
+  _watchRestart() {
+    this._restartingUntil = Date.now() + 20000;
+    clearInterval(this._restartWatch);
+    let ticks = 0;
+    this._refreshBanners();
+    this._restartWatch = setInterval(() => { this._refreshBanners(); if (++ticks >= 12) clearInterval(this._restartWatch); }, 4000);
+  }
+
+  // Shows what is pending and asks before restarting NetDaemon.
+  async _applyDialog() {
+    const { pending } = await this.ws({ type: "companion/pending" });
+    if (!pending.length) { this._toast("Nothing to apply: NetDaemon already runs your saved automations."); this._refreshBanners(); return; }
+    const go = el("ha-button", { onclick: async () => {
+      go.disabled = true;
+      const r = await this.ws({ type: "companion/apply" });
+      this._closeModal();
+      if (r.error) { this._toast(`Could not apply: ${r.error}`); return; }
+      this._toast(r.restart ? r.restart.message : "Applied. NetDaemon loads the changes when it starts.");
+      if (r.restart?.ok) this._watchRestart(); else this._refreshBanners();
+      if (this._tab === "status" && !this._editing) this._renderBody();
+    } }, "Apply and restart NetDaemon");
+    this._modal("Apply changes?",
+      el("p", { text: "These saved changes are not running yet:" }),
+      el("div", { class: "kv" }, pending.map((c) => el("div", { class: "row" }, el("span", { class: "label", text: c.what }), el("span", { class: "value", text: c.change })))),
+      el("p", { class: "hint", text: "NetDaemon restarts to load them: all your Companion automations stop for a few seconds, and timers that were running (like “stays on for 10 minutes”) start over." }),
+      el("div", { class: "buttons" }, el("ha-button", { appearance: "plain", onclick: () => this._closeModal() }, "Not now"), go));
   }
 
   // ---------------------------------------------------------------- forms
@@ -470,7 +524,7 @@ class CompanionPanel extends HTMLElement {
   async _setEnabled(id, enabled) {
     const r = await this.ws({ type: "companion/get", kind: "automation", item_id: id });
     const save = await this.ws({ type: "companion/save", kind: "automation", item: { ...r.item, enabled }, original_id: id });
-    this._toast(save.ok ? `${r.item.name} ${enabled ? "enabled" : "disabled"}. ${save.deploy?.restart?.message || ""}` : (save.problems || []).join(" "));
+    this._toast(save.ok ? `${r.item.name} will be ${enabled ? "on" : "off"} once you apply the pending changes.` : (save.problems || []).join(" "));
     this._renderBody();
   }
   _newAutomation() {
@@ -504,7 +558,7 @@ class CompanionPanel extends HTMLElement {
     });
     view.replaceChildren(
       ...ed.problems.map((p) => this._alert("error", p)),
-      el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: ed.originalId ? a.name || "Automation" : "New automation" })), el("div", { class: "card-content" }, details)),
+      el("ha-card", {}, el("div", { class: "card-header" }, ed.titleEl = el("h2", { text: ed.originalId ? a.name || "Automation" : "New automation" })), el("div", { class: "card-content" }, details)),
       ...SECTIONS.map(([key, title, help, add, icon]) => this._section(key, title, help, add, icon)));
   }
 
@@ -583,11 +637,17 @@ class CompanionPanel extends HTMLElement {
     const ed = this._editing;
     const r = await this.ws({ type: "companion/save", kind: ed.kind, item: ed.item, original_id: ed.originalId });
     if (!r.ok) { ed.problems = r.problems || ["Could not save."]; this._renderBody(); this._body.scrollIntoView({ behavior: "smooth" }); return; }
-    const restart = r.deploy?.restart;
     if (ed.kind === "pool") await this._loadPools();
-    this._editing = null;
-    this._render();
-    this._toast(`Saved “${r.item.name}”. ${restart ? restart.message : r.deploy?.changed?.length ? "Changes are in place." : "Nothing changed."}`);
+    // Stay in the editor, as it is (open steps, scroll position); it is now the saved item.
+    const wasNew = !ed.originalId;
+    ed.originalId = r.item.id;
+    ed.item.id = r.item.id;
+    if (ed.problems.length) { ed.problems = []; this._renderBody(); }
+    if (wasNew) this._toolbarEl?.replaceChildren(...this._toolbarIcons());
+    if (ed.titleEl) ed.titleEl.textContent = r.item.name;
+    const n = r.pending?.length || 0;
+    this._toast(`Saved “${r.item.name}”.${n ? " Apply the pending changes to run it." : " NetDaemon already runs it like this."}`);
+    this._refreshBanners();
   }
   _close() { this._editing = null; this._render(); }
 
@@ -600,6 +660,7 @@ class CompanionPanel extends HTMLElement {
           this._closeModal();
           if (!r.ok) { this._toast((r.problems || []).join(" ")); return; }
           if (kind === "pool") await this._loadPools();
+          this._toast(`Deleted “${name}”.${r.pending?.length ? " Apply the pending changes to stop it in NetDaemon." : ""}`);
           this._editing = null; this._render();
         } }, "Delete")));
   }
@@ -701,7 +762,7 @@ class CompanionPanel extends HTMLElement {
     drawResult();
     view.replaceChildren(
       ...ed.problems.map((x) => this._alert("error", x)),
-      el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: ed.originalId ? p.name || "Pool" : "New pool" })), el("div", { class: "card-content" }, details)),
+      el("ha-card", {}, el("div", { class: "card-header" }, ed.titleEl = el("h2", { text: ed.originalId ? p.name || "Pool" : "New pool" })), el("div", { class: "card-content" }, details)),
       this._memberCard(ed.members.include, "Contains", "Everything these cover is in the pool.", self, drawResult),
       this._memberCard(ed.members.exclude, "Leave out", "Optional. Anything these cover is taken out of the pool, even if something above includes it.", self, drawResult),
       el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "In this pool right now" })), result));
@@ -863,9 +924,10 @@ class CompanionPanel extends HTMLElement {
     view.replaceChildren(
       el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Companion" })),
         rows([["Version", st.version], ["Automations", String(st.automations)], ["Pools", String(st.pools)], ["NetDaemon folder", st.netdaemon_folder],
-          ["Last deploy", dep.time ? `${fmtWhen(dep.time)} · ${dep.reason}` : "—"], ["Changed files", dep.error ? "failed: " + dep.error : dep.changed ? String(dep.changed.length) : "—"]]),
+          ["Pending changes", st.pending?.length ? String(st.pending.length) : "none"],
+          ["Last applied", dep.time ? `${fmtWhen(dep.time)} · ${dep.reason}` : "—"], ["Changed files", dep.error ? "failed: " + dep.error : dep.changed ? String(dep.changed.length) : "—"]]),
         problems.length ? el("div", { class: "card-content" }, problems.map(([id, errs]) => this._alert("warning", `${id}: ${errs.join(" ")}`))) : null,
-        el("div", { class: "actions" }, btn("Redeploy now", async () => { const r = await this.ws({ type: "companion/deploy" }); this._toast(r.changed?.length ? `${r.changed.length} file(s) updated. ${r.restart?.message || ""}` : "Everything was already up to date."); this._renderBody(); }))),
+        el("div", { class: "actions" }, btn("Review and apply…", () => this._applyDialog(), !st.pending?.length))),
       el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "NetDaemon" })),
         nd.found ? rows([["Add-on", nd.slug], ["State", nd.state], ["Version", nd.version], ["App folder", nd.folder + (nd.configured ? " ✓" : ` (should be ${nd.expected_folder})`)], ["App assembly", nd.assembly || "empty (source mode) ✓"]])
           : el("p", { class: "intro", text: nd.message || "The NetDaemon V6 add-on is not installed." }),

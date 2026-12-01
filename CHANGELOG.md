@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+
+- **Saving no longer restarts NetDaemon.** Changes you save are **pending**: a notice at the top lists them, and **Review and apply…** shows what will change and asks before restarting NetDaemon. Enabling, disabling, deleting and importing work the same way, and so does a Companion update (shown as "Companion update").
+- **The page no longer resets.** Saving keeps you in the editor as it was (open steps, scroll position), and applying or a NetDaemon restart only updates the notices at the top. The automatic refresh no longer rebuilds lists and the timeline under you.
+- While NetDaemon restarts, a notice says so, and compile errors appear as soon as NetDaemon reports them.
+- "Restart NetDaemon" and "Point NetDaemon here" ask before restarting.
+
 ## 1.2.0
 
 - **Fixed: the panel looked broken on Home Assistant 2026.11** (lists showed as plain text, the "New" button was a bare "+"). Home Assistant renamed the list and button elements Companion borrowed; Companion now draws those itself, in your theme's colors, and only uses Home Assistant controls that stay put (cards, forms, pickers, buttons, switches).
