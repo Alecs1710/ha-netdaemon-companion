@@ -20,8 +20,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check the start script
-        run: bash -n companion/run.sh
+      - name: Check the start script and web server
+        run: |
+          bash -n companion/run.sh
+          python3 -m py_compile companion/app/server.py
       - name: Build the Companion add-on image (amd64)
         run: |
           base=$(sed -n 's/^ *amd64: *//p' companion/build.yaml)

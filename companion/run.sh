@@ -1,6 +1,6 @@
 #!/usr/bin/with-contenv bashio
-# Companion add-on: keeps your NetDaemon automations in /config/<folder> in sync with GitHub
-# and restarts NetDaemon when they change (NetDaemon compiles them at start-up).
+# Companion add-on: keeps your NetDaemon automations in /config/<folder> in sync with GitHub,
+# restarts NetDaemon when they change (NetDaemon compiles them at start-up), and serves the web UI.
 
 REPOSITORY=$(bashio::config 'repository')
 VERSION=$(bashio::config 'version')
@@ -10,21 +10,34 @@ RESTART_NETDAEMON=$(bashio::config 'restart_netdaemon')
 
 TARGET="/homeassistant/${FOLDER}"          # this add-on's view of HA's /config
 NETDAEMON_FOLDER="/config/${FOLDER}/netdaemon" # the same folder, as NetDaemon sees it
+STATUS_FILE="/data/status.json"                # read by the web UI
+UPDATE_REQUEST="/data/update-now"              # created by the web UI's "Update now" button
 
 git config --global --add safe.directory '*'
 git config --global advice.detachedHead false
 
-# The git ref to install: the newest release tag (vX.Y.Z) for "latest", otherwise the tag or
-# branch named in the "version" option (e.g. v0.2.0 to roll back, or main for unreleased work).
-resolve_ref() {
-    if [[ "${VERSION}" != "latest" ]]; then
-        echo "${VERSION}"
-        return
-    fi
+WARNINGS=()
+warn() {
+    bashio::log.warning "$1"
+    WARNINGS+=("$1")
+}
+
+# The newest release tag (vX.Y.Z), compared as versions so v0.10.0 beats v0.9.0.
+latest_release() {
     git ls-remote --tags --refs "${REPOSITORY}" 'v*' 2>/dev/null \
         | sed 's#.*refs/tags/##' \
         | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
         | sort -V | tail -n 1
+}
+
+# The git ref to install: the newest release for "latest", otherwise the tag or branch named in the
+# "version" option (e.g. v0.2.0 to roll back, or main for unreleased work).
+resolve_ref() {
+    if [[ "${VERSION}" != "latest" ]]; then
+        echo "${VERSION}"
+    else
+        echo "${LATEST}"
+    fi
 }
 
 find_netdaemon() {
@@ -46,10 +59,10 @@ check_netdaemon_settings() {
     folder=$(jq -r '.app_config_folder // empty' <<< "${options}")
     assembly=$(jq -r '.app_assembly // empty' <<< "${options}")
     if [[ "${folder}" != "${NETDAEMON_FOLDER}" ]]; then
-        bashio::log.warning "NetDaemon's app_config_folder is '${folder}'. Set it to '${NETDAEMON_FOLDER}' on its Configuration tab."
+        warn "NetDaemon's app_config_folder is '${folder}'. Set it to '${NETDAEMON_FOLDER}' on its Configuration tab."
     fi
     if [[ -n "${assembly}" ]]; then
-        bashio::log.warning "NetDaemon's app_assembly is '${assembly}'. Clear it so NetDaemon compiles the source files."
+        warn "NetDaemon's app_assembly is '${assembly}'. Clear it so NetDaemon compiles the source files."
     fi
 }
 
@@ -59,32 +72,31 @@ sync_repository() {
     local ref
     ref=$(resolve_ref)
     if [[ -z "${ref}" ]]; then
-        bashio::log.error "No release found in ${REPOSITORY}. Publish one on GitHub, or set version to a branch such as main."
+        warn "No release found in ${REPOSITORY}. Publish one on GitHub, or set version to a branch such as main."
         return 1
     fi
+
     if [[ ! -d "${TARGET}/.git" ]]; then
         if [[ -e "${TARGET}" ]] && [[ -n "$(ls -A "${TARGET}")" ]]; then
-            bashio::log.error "${TARGET} exists but is not managed by Companion. Remove or rename it, or choose another folder."
+            warn "${TARGET} exists but is not managed by Companion. Remove or rename it, or choose another folder."
             return 1
         fi
         bashio::log.info "Downloading ${REPOSITORY} (${ref}) into /config/${FOLDER} ..."
-        git clone --quiet --depth 1 --branch "${ref}" "${REPOSITORY}" "${TARGET}" || return 1
-        INSTALLED="${ref}"
+        git clone --quiet --depth 1 --branch "${ref}" "${REPOSITORY}" "${TARGET}" || { warn "Download of ${ref} failed."; return 1; }
         CHANGED=true
+        INSTALLED="${ref}"
         return 0
     fi
 
     git -C "${TARGET}" remote set-url origin "${REPOSITORY}"
     if [[ -n "$(git -C "${TARGET}" status --porcelain)" ]]; then
-        bashio::log.error "Files in /config/${FOLDER} were edited on this machine, so they are not updated:"
-        git -C "${TARGET}" status --short | while read -r line; do bashio::log.error "  ${line}"; done
-        bashio::log.error "Make changes on GitHub instead. To discard the local edits, delete the folder and restart Companion."
+        warn "Files in /config/${FOLDER} were edited on this machine, so they are not updated: $(git -C "${TARGET}" status --porcelain | cut -c4- | tr '\n' ' ')- make changes on GitHub instead, or delete the folder and restart Companion to discard them."
         return 1
     fi
 
     local before after
     before=$(git -C "${TARGET}" rev-parse HEAD)
-    git -C "${TARGET}" fetch --quiet --depth 1 origin "${ref}" || return 1
+    git -C "${TARGET}" fetch --quiet --depth 1 origin "${ref}" || { warn "Download of ${ref} failed."; return 1; }
     git -C "${TARGET}" reset --quiet --hard FETCH_HEAD || return 1
     after=$(git -C "${TARGET}" rev-parse HEAD)
     [[ "${before}" != "${after}" ]] && CHANGED=true
@@ -92,43 +104,89 @@ sync_repository() {
     return 0
 }
 
+write_status() {
+    local result="$1" commit="" message="" committed=""
+    if [[ -d "${TARGET}/.git" ]]; then
+        commit=$(git -C "${TARGET}" rev-parse --short HEAD 2>/dev/null)
+        message=$(git -C "${TARGET}" log -1 --format='%s' 2>/dev/null)
+        committed=$(git -C "${TARGET}" log -1 --format='%cI' 2>/dev/null)
+    fi
+    jq -n \
+        --arg result "${result}" \
+        --arg checked "$(date -Iseconds)" \
+        --arg repository "${REPOSITORY}" \
+        --arg wanted "${VERSION}" \
+        --arg installed "${INSTALLED:-}" \
+        --arg latest "${LATEST:-}" \
+        --arg commit "${commit}" \
+        --arg message "${message}" \
+        --arg committed "${committed}" \
+        --arg folder "/config/${FOLDER}" \
+        --arg netdaemon "${NETDAEMON_SLUG:-}" \
+        --argjson every "${CHECK_EVERY_HOURS}" \
+        '{result: $result, checked: $checked, repository: $repository, wanted: $wanted,
+          installed: $installed, latest: $latest, commit: $commit, message: $message,
+          committed: $committed, folder: $folder, netdaemon: $netdaemon,
+          checkEveryHours: $every, warnings: $ARGS.positional}' \
+        --args "${WARNINGS[@]}" > "${STATUS_FILE}.tmp" && mv "${STATUS_FILE}.tmp" "${STATUS_FILE}"
+}
+
 update() {
-    local slug
+    WARNINGS=()
+    LATEST=$(latest_release)
+    NETDAEMON_SLUG=$(find_netdaemon)
+
     if ! sync_repository; then
         bashio::log.warning "Update failed; NetDaemon keeps running the previous version."
+        write_status "failed"
         return
     fi
     bashio::log.info "Automations at ${INSTALLED}: $(git -C "${TARGET}" log -1 --format='%h %s (%cr)')"
 
-    slug=$(find_netdaemon)
-    if [[ -z "${slug}" ]]; then
-        bashio::log.warning "NetDaemon V6 add-on not found. Install it from https://github.com/net-daemon/homeassistant-addon"
+    if [[ -z "${NETDAEMON_SLUG}" ]]; then
+        warn "NetDaemon V6 add-on not found. Install it from https://github.com/net-daemon/homeassistant-addon"
+        write_status "ok"
         return
     fi
-    check_netdaemon_settings "${slug}"
+    check_netdaemon_settings "${NETDAEMON_SLUG}"
 
     if [[ "${CHANGED}" != "true" ]]; then
         bashio::log.info "No new version."
-        return
-    fi
-    if ! bashio::var.true "${RESTART_NETDAEMON}"; then
+    elif ! bashio::var.true "${RESTART_NETDAEMON}"; then
         bashio::log.info "New version downloaded. Restart NetDaemon to load it."
-        return
-    fi
-    if [[ "$(bashio::addon.state "${slug}")" != "started" ]]; then
+    elif [[ "$(bashio::addon.state "${NETDAEMON_SLUG}")" != "started" ]]; then
         bashio::log.info "New version downloaded. NetDaemon is stopped; it loads the new version when you start it."
-        return
+    else
+        bashio::log.info "New version downloaded; restarting NetDaemon (${NETDAEMON_SLUG}) to load it."
+        bashio::addon.restart "${NETDAEMON_SLUG}" || warn "Could not restart NetDaemon; restart it yourself to load the new version."
     fi
-    bashio::log.info "New version downloaded; restarting NetDaemon (${slug}) to load it."
-    bashio::addon.restart "${slug}" || bashio::log.warning "Could not restart NetDaemon; restart it yourself to load the new version."
+    write_status "ok"
 }
 
+start_web() {
+    python3 /app/server.py &
+    WEB_PID=$!
+}
+
+start_web
 update
-if (( CHECK_EVERY_HOURS == 0 )); then
-    bashio::log.info "Automatic checks are off. Restart Companion to check for a new version."
-    exec sleep infinity
-fi
+
+# Wait for the next scheduled check or the web UI's "Update now", keeping the web UI alive.
+last=$(date +%s)
 while true; do
-    sleep $(( CHECK_EVERY_HOURS * 3600 ))
-    update
+    sleep 10
+    if ! kill -0 "${WEB_PID}" 2>/dev/null; then
+        bashio::log.warning "Web UI stopped; restarting it."
+        start_web
+    fi
+    now=$(date +%s)
+    if [[ -f "${UPDATE_REQUEST}" ]]; then
+        rm -f "${UPDATE_REQUEST}"
+        bashio::log.info "Update requested from the web UI."
+        update
+        last=${now}
+    elif (( CHECK_EVERY_HOURS > 0 && now - last >= CHECK_EVERY_HOURS * 3600 )); then
+        update
+        last=${now}
+    fi
 done

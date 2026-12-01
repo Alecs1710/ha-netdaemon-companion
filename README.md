@@ -8,7 +8,7 @@ add-on and no build step on your side.
 
 | Path | What | Deployed to HA? |
 |---|---|---|
-| `companion/` | The Companion add-on: syncs automations from GitHub (GUI later) | as an add-on |
+| `companion/` | The Companion add-on: syncs automations from GitHub, web UI | as an add-on |
 | `netdaemon/` | All automation code and its YAML settings. The NetDaemon add-on points here. | **Yes** |
 | `netdaemon/Charging/` | Smart charging for the plugs (first automation) | yes |
 | `dev/Automations.csproj` | Builds `netdaemon/` locally for editors and tests | no |
@@ -38,6 +38,17 @@ them from GitHub and keeps them up to date. No terminal needed.
    `/config/ha-netdaemon-companion`. It warns if NetDaemon's settings from step 2 are wrong.
 5. **Start NetDaemon** and open its Log tab. You should see the apps being compiled, then
    `Charging app started: 5 plugs, 4 devices, DRY-RUN`.
+
+## The Companion web UI
+
+Open it with **Open Web UI** on the add-on page, or from **Companion** in the sidebar.
+
+- **Overview**: installed and newest release, NetDaemon's state, **Check for updates now**,
+  **Restart NetDaemon**, warnings about wrong settings, conflicts and recent errors.
+- **Timeline**: every decision and action with its reason, filterable by automation, part (e.g. a plug)
+  and kind, and searchable. Click an action to see the values it was based on.
+- **Map**: which automations read or change which entities. Search an entity to see who uses it.
+- **NetDaemon log**: errors, warnings and trace lines, without leaving Companion.
 
 ## Update
 

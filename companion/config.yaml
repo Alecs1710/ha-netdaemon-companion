@@ -1,7 +1,7 @@
 name: Companion
-version: "0.1.0"
+version: "0.2.0"
 slug: companion
-description: Installs and updates your NetDaemon automations from GitHub. The debugging GUI comes later.
+description: Installs your NetDaemon automations from GitHub and shows what they do and why.
 url: https://github.com/Alecs1710/ha-netdaemon-companion
 arch:
   - amd64
@@ -9,6 +9,11 @@ arch:
 startup: application
 boot: auto
 init: false
+# Web UI inside Home Assistant: "Open Web UI" button and a sidebar entry.
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:robot-outline
+panel_title: Companion
 # Restarting the NetDaemon add-on after an update needs the manager role.
 hassio_api: true
 hassio_role: manager

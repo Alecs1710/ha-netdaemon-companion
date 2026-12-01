@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Companion</title>
+<style>
+:root{color-scheme:light dark;--bg:#f5f6f8;--card:#fff;--ink:#1c1f23;--mute:#626a73;--line:#e1e4e8;--pri:#0b7fc7;--pris:#e3f1fb;--ok:#1b873f;--oks:#e5f4ea;--warn:#a15c00;--warns:#fff3df;--bad:#c62828;--bads:#fdecec;--dry:#6a4bc4;--drys:#efeafd;--code:#f0f2f4}
+@media(prefers-color-scheme:dark){:root{--bg:#111315;--card:#1c1f22;--ink:#e6e8ea;--mute:#9aa2ab;--line:#2e3236;--pri:#4fb3f0;--pris:#13293a;--ok:#5cc982;--oks:#16291d;--warn:#f0b35a;--warns:#33270f;--bad:#ff7a7a;--bads:#3a1717;--dry:#b39cff;--drys:#261f3d;--code:#24282c}}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Roboto,"Segoe UI",system-ui,sans-serif}
+header{position:sticky;top:0;z-index:2;background:var(--card);border-bottom:1px solid var(--line);padding:0 16px}
+.top{display:flex;align-items:center;gap:16px;flex-wrap:wrap;max-width:1200px;margin:0 auto;min-height:56px}
+h1{font-size:20px;margin:0;font-weight:600;margin-right:auto}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+nav button{font:inherit;font-weight:500;border:0;background:none;color:var(--mute);padding:16px 12px 13px;border-bottom:3px solid transparent;cursor:pointer}
+nav button.on{color:var(--pri);border-bottom-color:var(--pri)}
+main{max-width:1200px;margin:0 auto;padding:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+.card h2{font-size:16px;margin:0 0 12px;font-weight:600}
+.big{font-size:26px;font-weight:600;letter-spacing:-.01em}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.kv{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin:10px 0 0;font-size:14px}
+.kv dt{color:var(--mute)}.kv dd{margin:0;overflow-wrap:anywhere}
+.badge{display:inline-block;font-size:12.5px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--code);color:var(--mute);white-space:nowrap}
+.b-ok{background:var(--oks);color:var(--ok)}.b-warn{background:var(--warns);color:var(--warn)}.b-bad{background:var(--bads);color:var(--bad)}.b-dry{background:var(--drys);color:var(--dry)}.b-pri{background:var(--pris);color:var(--pri)}
+.btn{font:inherit;font-weight:500;font-size:14px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:8px 14px;min-height:38px;cursor:pointer}
+.btn:hover{border-color:var(--pri)}.btn.pri{background:var(--pri);border-color:var(--pri);color:#fff}
+.btn:disabled{opacity:.5;cursor:default}
+.note{padding:10px 12px;border-radius:8px;font-size:14px;margin-top:8px}
+.n-warn{background:var(--warns);color:var(--warn)}.n-bad{background:var(--bads);color:var(--bad)}.n-ok{background:var(--oks);color:var(--ok)}
+.muted{color:var(--mute)}
+code,.mono{font-family:ui-monospace,"Cascadia Mono",Menlo,monospace;font-size:13px}
+.filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.filters select,.filters input{font:inherit;font-size:14px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);min-height:38px}
+.filters input{flex:1;min-width:180px}
+.day{font-weight:600;margin:16px 4px 6px;color:var(--mute);font-size:13.5px}
+.ev{display:grid;grid-template-columns:64px 1fr;gap:10px;padding:10px 12px;border-top:1px solid var(--line);cursor:pointer}
+.ev:first-child{border-top:0}
+.ev time{font-variant-numeric:tabular-nums;color:var(--mute);font-size:13.5px;padding-top:1px}
+.ev .head{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:2px}
+.ev .txt{overflow-wrap:anywhere}
+.ev .act{font-size:13px;color:var(--mute);overflow-wrap:anywhere}
+.ev table{margin-top:8px;border-collapse:collapse;font-size:13px}
+.ev td{padding:2px 12px 2px 0;vertical-align:top;overflow-wrap:anywhere}
+.ev td:first-child{color:var(--mute)}
+.list{padding:0}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;padding:3px 8px;border-radius:6px;background:var(--code);overflow-wrap:anywhere}
+.chip.conf{background:var(--bads);color:var(--bad);font-weight:600}
+.log{background:var(--code);border-radius:8px;padding:10px 12px;max-height:60vh;overflow:auto;font:12.5px/1.55 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.log .e{color:var(--bad)}.log .w{color:var(--warn)}.log .t{color:var(--pri)}
+.empty{padding:28px 12px;text-align:center;color:var(--mute)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><div class="top">
+  <h1>Companion</h1>
+  <nav id="tabs">
+    <button data-tab="overview" class="on">Overview</button>
+    <button data-tab="timeline">Timeline</button>
+    <button data-tab="map">Map</button>
+    <button data-tab="log">NetDaemon log</button>
+  </nav>
+</div></header>
+
+<main>
+  <section id="overview">
+    <div class="grid">
+      <div class="card">
+        <h2>Automations</h2>
+        <div class="row"><span class="big" id="ver">…</span><span id="verbadge"></span></div>
+        <dl class="kv" id="syncinfo"></dl>
+        <div class="row" style="margin-top:14px">
+          <button class="btn pri" id="btnUpdate">Check for updates now</button>
+        </div>
+        <div id="syncnotes"></div>
+      </div>
+      <div class="card">
+        <h2>NetDaemon</h2>
+        <div class="row"><span class="big" id="ndstate">…</span><span id="ndbadge"></span></div>
+        <dl class="kv" id="ndinfo"></dl>
+        <div class="row" style="margin-top:14px">
+          <button class="btn" id="btnRestart">Restart NetDaemon</button>
+          <button class="btn" data-goto="log">Open log</button>
+        </div>
+        <div id="ndnotes"></div>
+      </div>
+      <div class="card">
+        <h2>Health</h2>
+        <div id="health"></div>
+      </div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <h2>Latest actions</h2>
+      <div id="recent" class="list"></div>
+    </div>
+  </section>
+
+  <section id="timeline" hidden>
+    <div class="filters">
+      <select id="fAuto" aria-label="Automation"><option value="">All automations</option></select>
+      <select id="fScope" aria-label="Part"><option value="">All parts</option></select>
+      <select id="fKind" aria-label="Kind">
+        <option value="">Everything</option><option value="action">Actions</option>
+        <option value="decision">Decisions</option><option value="error">Errors</option><option value="note">Notes</option>
+      </select>
+      <select id="fDays" aria-label="Period"><option value="1">Today</option><option value="2" selected>2 days</option><option value="7">7 days</option><option value="14">14 days</option></select>
+      <input id="fText" type="search" placeholder="Search text or entity, e.g. switch.enchufe">
+    </div>
+    <div class="card list" id="events"></div>
+  </section>
+
+  <section id="map" hidden>
+    <div class="filters"><input id="mText" type="search" placeholder="Which automations use an entity? e.g. switch.enchufe"></div>
+    <div id="mapEntity"></div>
+    <div class="grid" id="mapCards"></div>
+  </section>
+
+  <section id="log" hidden>
+    <div class="filters">
+      <select id="lFilter" aria-label="Lines"><option value="important">Errors, warnings and traces</option><option value="all">Everything</option></select>
+      <button class="btn" id="btnLog">Refresh</button>
+    </div>
+    <div class="card"><div class="log" id="logText">…</div></div>
+  </section>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const api = async (path, opts) => { const r = await fetch(path, opts); return r.json(); };
+const fmtTime = iso => iso ? new Date(iso).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : '';
+const fmtWhen = iso => iso ? new Date(iso).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) : '—';
+const badge = (text, cls) => el('span', 'badge ' + (cls || ''), text);
+let manifest = {automations: [], conflicts: []};
+
+// Tabs, remembered in the URL hash so a reload keeps the view.
+function show(tab) {
+  document.querySelectorAll('main > section').forEach(s => s.hidden = s.id !== tab);
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  if (location.hash !== '#' + tab) history.replaceState(null, '', '#' + tab);
+  refresh();
+}
+document.querySelectorAll('[data-tab],[data-goto]').forEach(b => b.onclick = () => show(b.dataset.tab || b.dataset.goto));
+
+function kv(target, pairs) {
+  target.replaceChildren();
+  for (const [k, v] of pairs) { target.append(el('dt', null, k)); const dd = el('dd'); dd.append(v instanceof Node ? v : document.createTextNode(v ?? '—')); target.append(dd); }
+}
+function notes(target, items, cls) { target.replaceChildren(...items.map(t => el('div', 'note ' + cls, t))); }
+
+// One trace record as a row; click to show the inputs it was based on.
+function eventRow(r) {
+  const row = el('div', 'ev');
+  row.append(el('time', null, fmtTime(r.time)));
+  const body = el('div');
+  const head = el('div', 'head');
+  head.append(badge(r.automation + (r.scope ? ' · ' + r.scope : ''), 'b-pri'));
+  if (r.kind === 'action') head.append(badge(r.dryRun ? 'dry run' : 'action', r.dryRun ? 'b-dry' : 'b-ok'));
+  if (r.kind === 'error') head.append(badge('error', 'b-bad'));
+  if (r.kind === 'note') head.append(badge('note'));
+  body.append(head, el('div', 'txt', r.text));
+  if (r.kind === 'action') body.append(el('div', 'act mono', `${r.service} → ${r.entity}`));
+  if (r.inputs) {
+    const t = el('table'); t.hidden = true;
+    for (const [k, v] of Object.entries(r.inputs)) { const tr = el('tr'); tr.append(el('td', 'mono', k), el('td', 'mono', v ?? '—')); t.append(tr); }
+    body.append(t);
+    row.onclick = () => t.hidden = !t.hidden;
+    row.title = 'Click to see the values it was based on';
+  }
+  row.append(body);
+  return row;
+}
+
+function renderEvents(target, records, emptyText) {
+  target.replaceChildren();
+  if (!records.length) { target.append(el('div', 'empty', emptyText)); return; }
+  let day = '';
+  let box = null;
+  for (const r of records) {
+    const d = new Date(r.time).toLocaleDateString([], {weekday: 'long', day: 'numeric', month: 'long'});
+    if (target.id === 'events' && d !== day) { day = d; target.append(el('div', 'day', d)); box = el('div'); target.append(box); }
+    (box || target).append(eventRow(r));
+  }
+}
+
+async function loadOverview() {
+  const [st, nd, recent, errors] = await Promise.all([
+    api('api/status'), api('api/netdaemon'),
+    api('api/traces?kind=action&limit=8&days=14'), api('api/traces?kind=error&limit=5&days=2')]);
+  const s = st.sync || {};
+  $('ver').textContent = s.installed || 'Not installed';
+  $('verbadge').replaceChildren(s.result === 'failed' ? badge('last check failed', 'b-bad')
+    : s.latest && s.installed && s.installed !== s.latest && s.wanted === 'latest' ? badge('update pending', 'b-warn')
+    : s.installed ? badge(s.wanted === 'latest' ? 'up to date' : 'pinned', 'b-ok') : badge('waiting', 'b-warn'));
+  kv($('syncinfo'), [['Following', s.wanted === 'latest' ? 'newest release' : s.wanted], ['Newest release', s.latest || 'none yet'],
+    ['Change', s.message ? `${s.commit} · ${s.message}` : '—'], ['Last checked', fmtWhen(s.checked)],
+    ['Checks', s.checkEveryHours ? `every ${s.checkEveryHours} h` : 'only on start'], ['Folder', s.folder]]);
+  notes($('syncnotes'), (s.warnings || []), 'n-warn');
+  $('btnUpdate').disabled = !!st.updatePending;
+  $('btnUpdate').textContent = st.updatePending ? 'Update requested…' : 'Check for updates now';
+
+  $('ndstate').textContent = !nd.found ? 'Not found' : nd.state === 'started' ? 'Running' : (nd.state || 'Unknown');
+  $('ndbadge').replaceChildren(!nd.found ? badge('install it', 'b-bad') : nd.state === 'started' ? badge('ok', 'b-ok') : badge(nd.state || '?', 'b-warn'));
+  kv($('ndinfo'), nd.found ? [['Add-on', nd.slug], ['Version', nd.version + (nd.updateAvailable ? ' (update available)' : '')],
+    ['App folder', nd.options?.app_config_folder || '—'], ['App assembly', nd.options?.app_assembly || 'empty (source mode)']] : []);
+  notes($('ndnotes'), nd.error ? [nd.error] : nd.found ? [] : ['Install "NetDaemon V6 (.NET 10)" from https://github.com/net-daemon/homeassistant-addon'], 'n-bad');
+  $('btnRestart').disabled = !nd.found;
+
+  const health = [];
+  for (const c of manifest.conflicts || []) health.push(['n-bad', `Conflict: ${c.entity} is changed by ${c.automations.join(' and ')}.`]);
+  for (const e of errors) health.push(['n-bad', `${fmtTime(e.time)} ${e.automation}${e.scope ? ' · ' + e.scope : ''}: ${e.text}`]);
+  if (!health.length) health.push(['n-ok', `${(manifest.automations || []).length} automation(s), no conflicts, no errors in the last 2 days.`]);
+  $('health').replaceChildren(...health.map(([c, t]) => el('div', 'note ' + c, t)));
+  renderEvents($('recent'), recent, 'No actions recorded yet. They appear here once an automation switches something, or would in dry run.');
+}
+
+async function loadTimeline() {
+  const autos = (manifest.automations || []).map(a => a.name);
+  fillSelect($('fAuto'), autos, 'All automations');
+  const q = new URLSearchParams({days: $('fDays').value, automation: $('fAuto').value, scope: $('fScope').value, kind: $('fKind').value, q: $('fText').value, limit: 500});
+  const records = await api('api/traces?' + q);
+  if (!$('fScope').value) fillSelect($('fScope'), [...new Set(records.map(r => r.scope).filter(Boolean))].sort(), 'All parts');
+  renderEvents($('events'), records, 'Nothing recorded for this filter.');
+}
+
+function fillSelect(sel, values, allText) {
+  const cur = sel.value;
+  sel.replaceChildren(new Option(allText, ''), ...values.map(v => new Option(v, v)));
+  sel.value = values.includes(cur) ? cur : '';
+}
+
+function loadMap() {
+  const conflicted = new Set((manifest.conflicts || []).map(c => c.entity));
+  const term = $('mText').value.trim().toLowerCase();
+  const autos = manifest.automations || [];
+  const box = $('mapEntity'); box.replaceChildren();
+  if (term) {
+    const users = autos.flatMap(a => [...a.reads.filter(e => e.toLowerCase().includes(term)).map(e => [a.name, 'reads', e]), ...a.writes.filter(e => e.toLowerCase().includes(term)).map(e => [a.name, 'changes', e])]);
+    const card = el('div', 'card'); card.style.marginBottom = '16px';
+    card.append(el('h2', null, users.length ? `"${term}" is used by` : `No automation uses "${term}"`));
+    for (const [a, how, e] of users) { const r = el('div', 'row'); r.append(badge(a, 'b-pri'), el('span', 'muted', how), el('span', 'chip' + (conflicted.has(e) ? ' conf' : ''), e)); r.style.marginBottom = '6px'; card.append(r); }
+    box.append(card);
+  }
+  const cards = autos.map(a => {
+    const c = el('div', 'card');
+    c.append(el('h2', null, a.name));
+    for (const [title, list] of [['Changes', a.writes], ['Reads', a.reads]]) {
+      c.append(el('div', 'muted', `${title} (${list.length})`));
+      const chips = el('div', 'chips'); chips.style.margin = '6px 0 12px';
+      chips.append(...list.map(e => el('span', 'chip' + (conflicted.has(e) ? ' conf' : ''), e)));
+      c.append(chips);
+    }
+    return c;
+  });
+  $('mapCards').replaceChildren(...(cards.length ? cards : [el('div', 'card empty', 'No automations have reported yet. They appear once NetDaemon has started them.')]));
+}
+
+async function loadLog() {
+  const res = await api('api/netdaemon/log');
+  const box = $('logText'); box.replaceChildren();
+  if (res.error) { box.textContent = res.error; return; }
+  const important = $('lFilter').value === 'important';
+  const lines = res.lines.map(l => l.replace(/\x1b\[[0-9;]*m/g, ''))
+    .filter(l => !important || /\[(ERR|WRN|FTL)\]|error|warn|\[trace\]|exception/i.test(l));
+  for (const l of lines.slice(-300)) {
+    const cls = /\[(ERR|FTL)\]|error|exception/i.test(l) ? 'e' : /\[WRN\]|warn/i.test(l) ? 'w' : /\[trace\]/.test(l) ? 't' : '';
+    box.append(el('div', cls, l));
+  }
+  if (!lines.length) box.textContent = 'No matching lines.';
+  box.scrollTop = box.scrollHeight;
+}
+
+async function refresh() {
+  try {
+    manifest = await api('api/manifest');
+    const tab = location.hash.slice(1) || 'overview';
+    if (tab === 'overview') await loadOverview();
+    if (tab === 'timeline') await loadTimeline();
+    if (tab === 'map') loadMap();
+    if (tab === 'log') await loadLog();
+  } catch (e) { console.error(e); }
+}
+
+$('btnUpdate').onclick = async () => { await api('api/update', {method: 'POST'}); refresh(); };
+$('btnRestart').onclick = async () => {
+  const b = $('btnRestart'); b.disabled = true; b.textContent = 'Restarting…';
+  const r = await api('api/netdaemon/restart', {method: 'POST'});
+  b.textContent = r.ok ? 'Restarted' : 'Restart failed'; setTimeout(() => { b.textContent = 'Restart NetDaemon'; refresh(); }, 4000);
+};
+$('btnLog').onclick = loadLog;
+$('lFilter').onchange = loadLog;
+for (const id of ['fAuto', 'fKind', 'fDays']) $(id).onchange = () => { $('fScope').value = ''; loadTimeline(); };
+$('fScope').onchange = loadTimeline;
+let typing; $('fText').oninput = () => { clearTimeout(typing); typing = setTimeout(loadTimeline, 300); };
+$('mText').oninput = loadMap;
+
+const TABS = ['overview', 'timeline', 'map', 'log'];
+const fromHash = () => TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'overview';
+window.addEventListener('hashchange', () => show(fromHash()));
+show(fromHash());
+setInterval(() => { if (location.hash.slice(1) !== 'log') refresh(); }, 15000);
+}
+</script>
+</body>
+</html>
