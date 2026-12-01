@@ -27,6 +27,7 @@ const MDI = {
   floor: "M12,3L2,12H5V20H19V12H22L12,3M10,8H14V18H12V10H10V8Z",
   label: "M17.63,5.84C17.27,5.33 16.67,5 16,5H5A2,2 0 0,0 3,7V17A2,2 0 0,0 5,19H16C16.67,19 17.27,18.66 17.63,18.15L22,12L17.63,5.84Z",
   stop: "M18,18H6V6H18V18Z",
+  history: "M13.5,8H12V13L16.28,15.54L17,14.33L13.5,12.25V8M13,3A9,9 0 0,0 4,12H1L4.96,16.03L9,12H6A7,7 0 0,1 13,5A7,7 0 0,1 20,12A7,7 0 0,1 13,19C11.07,19 9.32,18.21 8.06,16.94L6.64,18.36C8.27,20 10.5,21 13,21A9,9 0 0,0 22,12A9,9 0 0,0 13,3",
   bond: "M10.59,13.41C11,13.8 11,14.44 10.59,14.83C10.2,15.22 9.56,15.22 9.17,14.83C7.22,12.88 7.22,9.71 9.17,7.76V7.76L12.71,4.22C14.66,2.27 17.83,2.27 19.78,4.22C21.73,6.17 21.73,9.34 19.78,11.29L18.29,12.78C18.3,11.96 18.17,11.14 17.89,10.36L18.36,9.88C19.54,8.71 19.54,6.81 18.36,5.64C17.19,4.46 15.29,4.46 14.12,5.64L10.59,9.17C9.41,10.34 9.41,12.24 10.59,13.41M13.41,9.17C13.8,8.78 14.44,8.78 14.83,9.17C16.78,11.12 16.78,14.29 14.83,16.24V16.24L11.29,19.78C9.34,21.73 6.17,21.73 4.22,19.78C2.27,17.83 2.27,14.66 4.22,12.71L5.71,11.22C5.7,12.04 5.83,12.86 6.11,13.65L5.64,14.12C4.46,15.29 4.46,17.19 5.64,18.36C6.81,19.54 8.71,19.54 9.88,18.36L13.41,14.83C14.59,13.66 14.59,11.76 13.41,10.59C13,10.2 13,9.56 13.41,9.17Z",
   run: "M8,5.14V19.14L19,12.14L8,5.14Z",
   refresh: "M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z",
@@ -36,9 +37,9 @@ const TABS = [
   ["map", "Map", MDI.map], ["status", "Status", MDI.status],
 ];
 const TYPES = {
-  triggers: { state: "Entity changes state", number: "Number goes above / below", time: "Time of day", interval: "Repeat every", startup: "When NetDaemon starts" },
+  triggers: { state: "Entity changes state", number: "Number goes above / below", time: "Time of day", sun: "Sunrise / sunset", interval: "Repeat every", event: "Home Assistant event", startup: "When NetDaemon starts" },
   conditions: { state: "Is in a state", not_state: "Is not in a state", number: "Number is above / below", time: "Time is between", code: "C# expression" },
-  actions: { service: "Perform an action", delay: "Wait", repeat: "Repeat (loop)", if: "If / else", code: "C# code" },
+  actions: { service: "Perform an action", delay: "Wait", wait: "Wait until", repeat: "Repeat (loop)", if: "If / else", stop: "Stop here", code: "C# code" },
 };
 const SECTIONS = [
   ["triggers", "Triggers", "When any of these happens, the automation runs.", "Add trigger", MDI.trigger],
@@ -276,11 +277,12 @@ class CompanionPanel extends HTMLElement {
     const ed = this._editing;
     if (ed?.kind === "automation") return [
       ...(ed.originalId ? [icon(MDI.run, "Run now (conditions still apply)", () => this._command("run", ed.originalId)), icon(MDI.stop, "Stop what it is doing now", () => this._command("stop", ed.originalId))] : []),
-      icon(MDI.code, "Preview", () => this._preview("automation", ed.item)),
+      icon(MDI.code, "Preview", () => this._preview("automation", ed.item)), ...hist,
       ...(ed.originalId ? [icon(MDI.export, "Export", () => this._export("automation", ed.originalId)), icon(MDI.copy, "Duplicate", () => this._duplicate()), icon(MDI.delete, "Delete", () => this._delete("automation", ed.originalId, ed.item.name))] : [])];
-    if (ed?.kind === "shape") return ed.originalId ? [icon(MDI.export, "Export", () => this._export("shape", ed.originalId)), icon(MDI.delete, "Delete", () => this._delete("shape", ed.originalId, ed.item.name))] : [];
+    const hist = ed?.originalId && ["automation", "pool", "shape"].includes(ed.kind) ? [icon(MDI.history, "Earlier versions", () => this._historyDialog(ed.kind, ed.originalId))] : [];
+    if (ed?.kind === "shape") return ed.originalId ? [...hist, icon(MDI.export, "Export", () => this._export("shape", ed.originalId)), icon(MDI.delete, "Delete", () => this._delete("shape", ed.originalId, ed.item.name))] : [];
     if (ed?.kind === "bond") return ed.originalId ? [icon(MDI.delete, "Delete", () => this._delete("bond", ed.originalId, ed.item.name))] : [];
-    if (ed?.kind === "pool") return ed.originalId ? [icon(MDI.export, "Export", () => this._export("pool", ed.originalId)), icon(MDI.delete, "Delete", () => this._delete("pool", ed.originalId, ed.item.name))] : [];
+    if (ed?.kind === "pool") return ed.originalId ? [...hist, icon(MDI.export, "Export", () => this._export("pool", ed.originalId)), icon(MDI.delete, "Delete", () => this._delete("pool", ed.originalId, ed.item.name))] : [];
     if (this._tab === "automations" || this._tab === "pools") return [icon(MDI.import, "Import", () => this._importDialog())];
     if (this._tab === "timeline" || this._tab === "status") return [icon(MDI.refresh, "Refresh", () => this._renderBody())];
     return [];
@@ -392,7 +394,15 @@ class CompanionPanel extends HTMLElement {
       el("p", { class: "hint", text: restart
         ? `${pending.some((c) => c.what === "Companion update") ? "Companion was updated" : "Some of this is new C#"}, so NetDaemon restarts to compile it: all your Companion automations stop for a few seconds, and timers that were running (like “stays on for 10 minutes”) start over. Other changes later apply without a restart.`
         : "No restart needed: NetDaemon picks these up within a few seconds. Only the automations that changed start over." }),
-      el("div", { class: "buttons" }, el("ha-button", { appearance: "plain", onclick: () => this._closeModal() }, "Not now"), go));
+      el("div", { class: "buttons" },
+        el("ha-button", { appearance: "plain", variant: "danger", onclick: async () => {
+          const r = await this.ws({ type: "companion/discard" });
+          this._closeModal();
+          await this._loadPools();
+          this._toast(r.changed.length ? `Discarded: ${r.changed.length} file(s) are back as last applied (the discarded versions are in their history).` : "Nothing to discard.");
+          if (this._editing && this._editing.originalId) await this._open(this._editing.kind, this._editing.originalId); else this._renderBody();
+        } }, "Discard them"),
+        el("ha-button", { appearance: "plain", onclick: () => this._closeModal() }, "Not now"), go));
   }
 
   // ---------------------------------------------------------------- forms
@@ -475,7 +485,8 @@ class CompanionPanel extends HTMLElement {
     d.pools = t.pool_id || [];
     d.slots = t.slot_id || [];
     d.target = cleanTarget(t);
-    for (const k of ["for", "every", "seconds"]) if (d[k] != null && typeof d[k] !== "object") d[k] = asDuration(d[k]);
+    for (const k of ["for", "every", "seconds", "timeout"]) if (d[k] != null && typeof d[k] !== "object") d[k] = asDuration(d[k]);
+    if (d.type === "sun" && d.offset != null) d.offset = d.offset / 60; // stored in seconds, shown in minutes
     return d;
   }
   static _fromForm(d) {
@@ -504,7 +515,9 @@ class CompanionPanel extends HTMLElement {
     const match = { name: "match", label: "Must match", required: true, selector: { select: { mode: "dropdown", options: [{ value: "any", label: "Any of them" }, { value: "all", label: "All of them" }] } } };
     const code = (label, helper) => [{ name: "label", label: "Description", selector: { text: {} } }, { name: "code", label, helper, selector: { text: { multiline: true } } }];
     if (key === "triggers") {
-      if (t === "state") return [type, ...target, { type: "grid", name: "", schema: [{ name: "from", label: "From (optional)", selector: stateSel }, { name: "to", label: "To (optional)", selector: stateSel }] }, { name: "for", label: "And stays like that for (optional)", selector: { duration: {} } }];
+      if (t === "state") return [type, ...target, { name: "attribute", label: "Attribute (optional)", helper: "Watch an attribute instead of the state, e.g. source or brightness.", selector: { text: {} } }, { type: "grid", name: "", schema: [{ name: "from", label: "From (optional)", selector: step.attribute ? { text: {} } : stateSel }, { name: "to", label: "To (optional)", selector: step.attribute ? { text: {} } : stateSel }] }, { name: "for", label: "And stays like that for (optional)", selector: { duration: {} } }];
+      if (t === "sun") return [type, { name: "event", label: "At", required: true, selector: { select: { mode: "dropdown", options: [{ value: "sunrise", label: "Sunrise" }, { value: "sunset", label: "Sunset" }] } } }, { name: "offset", label: "Offset in minutes (optional)", helper: "Negative is before: -30 is half an hour before.", selector: { number: { mode: "box", step: 1 } } }];
+      if (t === "event") return [type, { name: "event_type", label: "Event type", required: true, helper: "E.g. zha_event, mobile_app_notification_action, or your own.", selector: { text: {} } }, { name: "data", label: "Only when its data has (optional)", selector: { object: {} } }];
       if (t === "number") return [type, ...target, range, { name: "for", label: "For at least (optional)", selector: { duration: {} } }];
       if (t === "time") return [type, { name: "at", label: "At", selector: { time: {} } }];
       if (t === "interval") return [type, { name: "every", label: "Every", selector: { duration: {} } }];
@@ -518,6 +531,8 @@ class CompanionPanel extends HTMLElement {
       return [type];
     }
     if (t === "delay") return [type, { name: "seconds", label: "Wait for", selector: { duration: {} } }];
+    if (t === "wait") return [type, { name: "timeout", label: "At most (optional)", selector: { duration: {} } }, { name: "continue_on_timeout", label: "Go on with the next steps if it times out", helper: "Otherwise the run stops when the time is up.", selector: { boolean: {} } }];
+    if (t === "stop") return [type, { name: "reason", label: "Why (shown in the Timeline)", selector: { text: {} } }];
     if (t === "repeat") return [type, { name: "repeat", label: "Repeat", required: true, selector: { select: { mode: "dropdown", options: REPEATS.map(([value, label]) => ({ value, label })) } } },
       ...(step.repeat === "count" ? [{ name: "count", label: "Times", required: true, selector: { number: { mode: "box", min: 1, step: 1 } } }] : [])];
     if (t === "code") return [type, ...code("C# statements", "Available: run (State, Number, Pool, Service, Trace), Ha (NetDaemon) and Pools.Entities(\"id\").")];
@@ -530,9 +545,11 @@ class CompanionPanel extends HTMLElement {
     const forText = durationText(s.for) ? ` for ${durationText(s.for)}` : "";
     const all = s.match === "all" ? "all of" : "any of";
     if (key === "triggers") return {
-      state: `When ${tt} changes${s.from ? ` from ${s.from}` : ""}${s.to ? ` to ${s.to}` : ""}${forText}`,
+      state: `When ${tt}${s.attribute ? `'s ${s.attribute}` : ""} changes${s.from ? ` from ${s.from}` : ""}${s.to ? ` to ${s.to}` : ""}${forText}`,
       number: `When ${tt} goes ${range || "…"}${forText}`,
       time: `At ${timeText(s.at)}`, interval: `Every ${durationText(s.every) || "…"}`, startup: "When NetDaemon starts",
+      sun: `At ${s.event || "sunset"}${s.offset ? ` (${Math.abs(s.offset) / 60} min ${s.offset < 0 ? "before" : "after"})` : ""}`,
+      event: `When the event ${s.event_type || "…"} happens`,
     }[t] || "Trigger";
     if (key === "conditions") return {
       state: `If ${all} ${tt} is ${(s.states || []).join(" or ") || "…"}`, not_state: `If ${all} ${tt} is not ${(s.states || []).join(" or ") || "…"}`,
@@ -546,6 +563,8 @@ class CompanionPanel extends HTMLElement {
     }
     if (t === "delay") return `Wait ${durationText(s.seconds) || "…"}`;
     const n = (x) => `${(x || []).length} step${(x || []).length === 1 ? "" : "s"}`;
+    if (t === "wait") return `Wait until ${(s.conditions || []).map((c) => this._stepSummary("conditions", c).replace(/^If /, "")).join(" and ") || "…"}${durationText(s.timeout) ? ` (at most ${durationText(s.timeout)})` : ""}`;
+    if (t === "stop") return `Stop here${s.reason ? `: ${s.reason}` : ""}`;
     if (t === "repeat") return { forever: "Repeat forever", while: "Repeat while…", until: "Repeat until…", count: `Repeat ${s.count || "…"} times` }[s.repeat || "forever"] + ` (${n(s.actions)})`;
     if (t === "if") return `If ${(s.conditions || []).length ? (s.conditions || []).map((c) => this._stepSummary("conditions", c).replace(/^If /, "")).join(" and ") : "…"}: ${n(s.actions)}, else ${n(s.else)}`;
     return s.label || "C# code";
@@ -554,6 +573,7 @@ class CompanionPanel extends HTMLElement {
   // ---------------------------------------------------------------- automations
   async _automationList(view) {
     const list = await this.ws({ type: "companion/list", kind: "automation" });
+    const liveBoxes = {};
     const items = list.map((a) => {
       const on = a.switch && this._hass.states[a.switch] ? this._hass.states[a.switch].state === "on" : !!a.enabled;
       const sw = el("ha-switch", { ".checked": on && !a.broken, ".disabled": !!a.broken, title: a.enabled ? "Enabled" : "Disabled", onclick: (e) => e.stopPropagation() });
@@ -562,13 +582,36 @@ class CompanionPanel extends HTMLElement {
       if (a.broken) chips.push(el("span", { class: "chip bad", text: "cannot read file" }));
       if (a.dry_run) chips.push(el("span", { class: "chip dry", text: "dry run" }));
       if (a.problems?.length) chips.push(el("span", { class: "chip bad", text: `${a.problems.length} problem${a.problems.length > 1 ? "s" : ""}` }));
+      liveBoxes[a.id] = el("span", { class: "chips" });
       return this._item({ icon: MDI.robot, head: a.name, end: sw, onclick: () => this._open("automation", a.id),
-        sub: [chips, a.broken ? null : `${a.triggers} trigger${a.triggers === 1 ? "" : "s"} · ${a.conditions} condition${a.conditions === 1 ? "" : "s"} · ${a.actions} action${a.actions === 1 ? "" : "s"}`] });
+        sub: [chips, liveBoxes[a.id], a.broken ? null : `${a.triggers} trigger${a.triggers === 1 ? "" : "s"} · ${a.conditions} condition${a.conditions === 1 ? "" : "s"} · ${a.actions} action${a.actions === 1 ? "" : "s"}`] });
     });
     view.replaceChildren(el("ha-card", {},
       el("div", { class: "card-header" }, el("h2", { text: "Automations" })),
-      items.length ? el("div", { class: "list" }, items) : el("div", { class: "empty", text: "No automations yet. Create one with “New automation”, or import a file." })));
+      (this._watchLive(liveBoxes), items.length) ? el("div", { class: "list" }, items) : el("div", { class: "empty", text: "No automations yet. Create one with “New automation”, or import a file." })));
   }
+  // What each automation is doing right now (from NetDaemon's status file), refreshed every few seconds.
+  _watchLive(boxes) {
+    clearInterval(this._liveTimer);
+    const draw = async () => {
+      if (!Object.values(boxes).some((b) => b.isConnected)) { clearInterval(this._liveTimer); return; }
+      let live; try { live = await this.ws({ type: "companion/live" }); } catch { return; }
+      const by = {};
+      for (const x of live.automations || []) {
+        const id = x.id.split("__")[0], member = x.id.includes("__") ? x.name.split(" · ").pop() + ": " : "";
+        (by[id] = by[id] || { paused: false, activity: [] }).paused ||= x.paused;
+        by[id].activity.push(...(x.activity || []).map((t) => member + t));
+      }
+      for (const [id, box] of Object.entries(boxes)) {
+        const s = by[id];
+        box.replaceChildren(...(!s ? [] : s.paused ? [el("span", { class: "chip warn", text: "paused" })]
+          : s.activity.slice(0, 3).map((t) => el("span", { class: "chip ok", text: t }))));
+      }
+    };
+    draw();
+    this._liveTimer = setInterval(draw, 4000);
+  }
+
   async _setEnabled(a, enabled) {
     const id = a.id;
     if (a.switch) {
@@ -663,11 +706,12 @@ class CompanionPanel extends HTMLElement {
       const form = this._form(this._stepSchema(key, step), CompanionPanel._toForm(step), (v) => {
         if (v.type !== step.type) {
           list[i] = v.type === "repeat" ? { type: "repeat", repeat: "forever", conditions: [], actions: [{ type: "delay", seconds: 1 }] }
+            : v.type === "wait" ? { type: "wait", conditions: [clone(BLANK.conditions)] }
             : v.type === "if" ? { type: "if", conditions: [clone(BLANK.conditions)], actions: [], else: [] }
             : { type: v.type, target: {}, ...(key === "conditions" ? { match: "any", states: [] } : {}) };
           redraw(i); return;
         }
-        const nested = step.type === "repeat" || step.type === "if" ? { conditions: step.conditions, actions: step.actions, else: step.else } : null;
+        const nested = step.type === "repeat" || step.type === "if" || step.type === "wait" ? { conditions: step.conditions, actions: step.actions, else: step.else } : null;
         const s = CompanionPanel._fromForm(v);
         const singleBefore = this._stepSchema(key, step).length;
         Object.keys(step).forEach((k) => delete step[k]);
@@ -675,6 +719,7 @@ class CompanionPanel extends HTMLElement {
         if (nested) { Object.assign(step, nested); delete step.target; delete step.pools; if (step.type === "if") delete step.repeat; }
         if (preview) preview.textContent = this._previewText(step.target);
         refreshHeader();
+        if (key === "triggers" && step.type === "sun" && step.offset != null) step.offset = Number(step.offset) * 60;
         if (this._stepSchema(key, step).length !== singleBefore || (key === "triggers" && step.type === "state")) form.schema = this._stepSchema(key, step);
         if (step.type === "repeat") drawNested();
       });
@@ -691,6 +736,10 @@ class CompanionPanel extends HTMLElement {
             el("div", { class: "nested" }, el("h4", { text: "Steps to repeat" }), this._stepList("actions", step.actions, "Add step")),
             el("p", { class: "hint", text: "A loop needs a Wait inside. Each round takes at least 0.1 s, and only the first rounds are shown in full in the Timeline. Turn off the automation's switch, or press Stop, to end it." }),
           ].filter(Boolean));
+        } else if (step.type === "wait") {
+          step.conditions = step.conditions || [];
+          nestedBox.replaceChildren(el("div", { class: "nested" }, el("h4", { text: "Until all of these hold" }), this._stepList("conditions", step.conditions, "Add condition")),
+            el("p", { class: "hint", text: "Checked every time something changes in Home Assistant. Without a time limit it waits until the conditions hold, or until the run is stopped." }));
         } else if (step.type === "if") {
           step.conditions = step.conditions || []; step.actions = step.actions || []; step.else = step.else || [];
           nestedBox.replaceChildren(
@@ -765,6 +814,21 @@ class CompanionPanel extends HTMLElement {
     this._refreshBanners();
   }
   _close() { this._editing = null; this._render(); }
+
+  async _historyDialog(kind, id) {
+    const versions = await this.ws({ type: "companion/versions", kind, item_id: id });
+    this._modal("Earlier versions", versions.length
+      ? el("div", { class: "kv" }, versions.map((v) => el("div", { class: "row" },
+        el("span", { class: "label", text: `${fmtWhen(v.time)} · ${v.name}` }),
+        el("ha-button", { size: "small", appearance: "plain", onclick: async () => {
+          const r = await this.ws({ type: "companion/version", kind, item_id: id, version: v.version });
+          this._closeModal();
+          this._editing = { ...this._editing, item: r.item, problems: [], members: undefined };
+          this._renderBody();
+          this._toast(`Loaded the version from ${fmtWhen(v.time)}. Save to keep it.`);
+        } }, "Load"))))
+      : el("p", { text: "No earlier versions yet: one is kept every time you save a change (the last 30)." }));
+  }
   async _command(command, id) {
     await this.ws({ type: "companion/command", command, automation: id });
     this._toast(command === "stop" ? "Stopped whatever it was doing. It still reacts to its triggers; turn off its switch to pause it." : "Started a run. See it in the Timeline.");

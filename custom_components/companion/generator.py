@@ -56,9 +56,9 @@ TARGET_KEYS = ("entity_id", "device_id", "area_id", "floor_id", "label_id", "poo
 CS_TARGET_ARGS = {"entity_id": "entities", "device_id": "devices", "area_id": "areas",
                   "floor_id": "floors", "label_id": "labels", "pool_id": "pools"}
 
-TRIGGERS = ("state", "number", "time", "interval", "startup")
+TRIGGERS = ("state", "number", "time", "interval", "startup", "sun", "event")
 CONDITIONS = ("state", "not_state", "number", "time", "code")
-ACTIONS = ("service", "delay", "code", "repeat", "if")
+ACTIONS = ("service", "delay", "code", "repeat", "if", "wait", "stop")
 REPEATS = ("forever", "while", "until", "count")
 
 
@@ -200,7 +200,7 @@ def seconds(value):
 
 # Action types that hold their own steps: repeat (actions, plus conditions for while/until) and
 # if (conditions, actions, else).
-NESTED = {"repeat": ("conditions", "actions"), "if": ("conditions", "actions", "else")}
+NESTED = {"repeat": ("conditions", "actions"), "if": ("conditions", "actions", "else"), "wait": ("conditions",)}
 
 
 def _normalize_steps(items, key):
@@ -466,6 +466,16 @@ def validate(defn, pools=None, slots_of=None):
                 errors.append(f"{where}: enter a time like 07:30.")
         elif kind == "interval":
             duration(where, t.get("every"), required=True)
+        elif kind == "sun":
+            if t.get("event") not in ("sunrise", "sunset"):
+                errors.append(f"{where}: choose sunrise or sunset.")
+            try:
+                float(t.get("offset") or 0)
+            except (TypeError, ValueError):
+                errors.append(f"{where}: the offset must be a number of seconds (negative: before).")
+        elif kind == "event":
+            if not re.match(r"^[A-Za-z0-9_.\-]+$", str(t.get("event_type") or "")):
+                errors.append(f"{where}: enter an event type (like zha_event).")
 
     def check_conditions(conditions, prefix):
         for i, c in enumerate(conditions, 1):
@@ -522,6 +532,11 @@ def validate(defn, pools=None, slots_of=None):
                     errors.append(f"{where}: a loop needs a Wait inside (or C# that waits), or it would run as fast as it can.")
                 check_conditions(a.get("conditions") or [], f"{where} › ")
                 check_actions(a.get("actions") or [], f"{where} › ")
+            elif kind == "wait":
+                if not a.get("conditions"):
+                    errors.append(f"{where}: add the conditions to wait for.")
+                duration(where, a.get("timeout"))
+                check_conditions(a.get("conditions") or [], f"{where} › ")
             elif kind == "if":
                 if not a.get("conditions"):
                     errors.append(f"{where}: add the conditions to check.")
@@ -547,7 +562,7 @@ _ANY = _AnySlots()
 def _waits(actions):
     """Whether a list of actions (or anything inside it) waits: a delay, or C# that may wait."""
     for a in actions:
-        if a.get("type") in ("delay", "code"):
+        if a.get("type") in ("delay", "code", "wait"):
             return True
         if a.get("type") in NESTED and any(_waits(a.get(k) or []) for k in ("actions", "else")):
             return True
@@ -663,6 +678,14 @@ def _model_steps(steps, key, reads, writes):
                 m["at"] = _time(st["at"])
             if kind == "interval":
                 m["every"] = seconds(st["every"])
+            if kind == "state" and st.get("attribute"):
+                m["attribute"] = str(st["attribute"])
+            if kind == "sun":
+                m["event"] = st["event"]
+                m["offset"] = float(st.get("offset") or 0)
+            if kind == "event":
+                m["event_type"] = st["event_type"]
+                m["data"] = {str(k): str(v) for k, v in (st.get("data") or {}).items()} if isinstance(st.get("data"), dict) else {}
         elif key == "conditions":
             if kind in ("state", "not_state"):
                 m["states"] = [str(x) for x in as_list(st.get("states"))]
@@ -692,6 +715,12 @@ def _model_steps(steps, key, reads, writes):
                     m["count"] = int(st.get("count") or 1)
                 m["conditions"] = _model_steps(st.get("conditions") or [], "conditions", reads, writes)
                 m["actions"] = _model_steps(st.get("actions") or [], "actions", reads, writes)
+            if kind == "wait":
+                m["conditions"] = _model_steps(st.get("conditions") or [], "conditions", reads, writes)
+                m["timeout"] = seconds(st.get("timeout"))
+                m["continue_on_timeout"] = bool(st.get("continue_on_timeout"))
+            if kind == "stop":
+                m["reason"] = str(st.get("reason") or "")
             if kind == "if":
                 m["conditions"] = _model_steps(st.get("conditions") or [], "conditions", reads, writes)
                 m["actions"] = _model_steps(st.get("actions") or [], "actions", reads, writes)

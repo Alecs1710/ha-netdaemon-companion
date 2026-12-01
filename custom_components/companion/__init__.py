@@ -159,6 +159,7 @@ def _register_commands(hass: HomeAssistant) -> None:
         ws_status, ws_netdaemon, ws_netdaemon_action, ws_netdaemon_log, ws_list, ws_get, ws_save, ws_delete,
         ws_export, ws_import, ws_preview, ws_traces, ws_traces_clear, ws_manifest, ws_pending, ws_apply, ws_command,
         ws_bonds, ws_bond_save, ws_bond_delete, ws_bond_answer,
+        ws_versions, ws_version, ws_discard, ws_live,
     ):
         websocket_api.async_register_command(hass, command)
 
@@ -443,3 +444,42 @@ async def ws_bond_delete(hass, connection, msg):
 @websocket_api.async_response
 async def ws_bond_answer(hass, connection, msg):
     connection.send_result(msg["id"], {"ok": await _companion(hass).bonds.answer(msg["token"], msg["choice"])})
+
+
+# ---------------------------------------------------------------- history and live view
+
+@websocket_api.websocket_command({vol.Required("type"): "companion/versions", vol.Required("kind"): KIND, vol.Required("item_id"): str})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_versions(hass, connection, msg):
+    connection.send_result(msg["id"], await _run(hass, _companion(hass).store.versions, msg["kind"], msg["item_id"]))
+
+
+@websocket_api.websocket_command({vol.Required("type"): "companion/version", vol.Required("kind"): KIND, vol.Required("item_id"): str, vol.Required("version"): str})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_version(hass, connection, msg):
+    try:
+        item = await _run(hass, _companion(hass).store.version, msg["kind"], msg["item_id"], msg["version"])
+    except Exception:  # noqa: BLE001 - missing or unreadable
+        connection.send_error(msg["id"], "not_found", "Not found.")
+        return
+    connection.send_result(msg["id"], {"item": item})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "companion/discard"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_discard(hass, connection, msg):
+    """Put the YAML back as it was last applied (the discarded versions stay in the history)."""
+    c = _companion(hass)
+    changed = await _run(hass, c.store.discard)
+    await c.sync_switches()
+    connection.send_result(msg["id"], {"changed": changed, "pending": await c.pending()})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "companion/live"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_live(hass, connection, msg):
+    connection.send_result(msg["id"], await _run(hass, _companion(hass).store.read_status))

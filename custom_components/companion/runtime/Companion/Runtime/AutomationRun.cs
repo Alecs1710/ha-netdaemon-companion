@@ -40,6 +40,9 @@ public sealed class AutomationRun : IDisposable
     /// <summary>False once the run was stopped. Check it in long C# loops: <c>while (run.Alive) { ... }</c>.</summary>
     public bool Alive => !_stop.IsCancellationRequested;
 
+    /// <summary>What the run is doing now, for the live view (e.g. "waiting until 12:05:00").</summary>
+    public string Doing { get; set; } = "running";
+
     /// <summary>Why the run was stopped, if it was.</summary>
     public string? StopReason { get; private set; }
 
@@ -214,7 +217,10 @@ public sealed class AutomationRun : IDisposable
     {
         ThrowIfStopped();
         Trace.Note(null, $"Waiting {CompanionAutomation.Describe(time)}");
+        var before = Doing;
+        Doing = $"waiting until {(_scheduler.Now + time).ToLocalTime():HH:mm:ss}";
         await Sleep(time).ConfigureAwait(false);
+        Doing = before;
     }
 
     /// <summary>
@@ -234,3 +240,6 @@ public sealed class AutomationRun : IDisposable
 
     private static string Show(string? state) => state is null ? "missing" : $"'{state}'";
 }
+
+/// <summary>Ends a run on purpose (the Stop action, or a wait that timed out).</summary>
+public sealed class StopRunException(string reason) : Exception(reason);

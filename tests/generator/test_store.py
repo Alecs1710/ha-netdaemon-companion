@@ -202,6 +202,22 @@ class StoreTests(unittest.TestCase):
         self.assertIn("automation Charge until full", imported)
         self.assertIn("'smart_switch' is used by", self.store.delete("shape", "smart_switch")[0])
 
+    def test_versions_are_kept_and_pending_changes_can_be_discarded(self):
+        self.store.save("pool", POOL)
+        self.store.save("automation", AUTOMATION)
+        self.store.deploy("apply")
+        self.store.save("automation", {**AUTOMATION, "id": "lights_off_at_night", "name": "Renamed"}, original_id="lights_off_at_night")
+        self.store.save("automation", {**AUTOMATION, "id": "new_one", "name": "New one"})
+        versions = self.store.versions("automation", "lights_off_at_night")
+        self.assertEqual(["Lights off at night"], [v["name"] for v in versions])
+        self.assertEqual("Lights off at night", self.store.version("automation", "lights_off_at_night", versions[0]["version"])["name"])
+        self.assertEqual(2, len(self.store.pending()), self.store.pending())
+        changed = self.store.discard()
+        self.assertEqual({"automation new_one removed", "automation lights_off_at_night restored"}, set(changed))
+        self.assertEqual([], self.store.pending())
+        self.assertEqual("Lights off at night", self.store.get("automation", "lights_off_at_night")["name"])
+        self.assertEqual("Renamed", self.store.versions("automation", "lights_off_at_night")[0]["name"])  # the discarded one is kept too
+
     def test_deploy_reports_problems_instead_of_generating(self):
         (self.store.automations / "broken.yaml").write_text("name: Broken\ntriggers: []\nactions: []\n")
         result = self.store.deploy("test")

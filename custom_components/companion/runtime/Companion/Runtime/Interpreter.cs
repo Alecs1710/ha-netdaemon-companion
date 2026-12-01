@@ -49,7 +49,16 @@ public sealed class ModelAutomation : CompanionAutomation
         switch (Model.Str(t, "type"))
         {
             case "state":
-                WhenState(Model.Target(t, "target"), Model.Str(t, "from"), Model.Str(t, "to"), forTime);
+                WhenState(Model.Target(t, "target"), Model.Str(t, "from"), Model.Str(t, "to"), forTime, Model.Str(t, "attribute"));
+                break;
+            case "sun":
+                AtSun(Model.Str(t, "event") != "sunset", TimeSpan.FromSeconds(Model.Num(t, "offset") ?? 0));
+                break;
+            case "event" when Model.Str(t, "event_type") is { Length: > 0 } eventType:
+                var match = t.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object
+                    ? data.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString()! : p.Value.GetRawText())
+                    : null;
+                WhenEvent(eventType, match is { Count: > 0 } ? match : null);
                 break;
             case "number":
                 WhenNumber(Model.Target(t, "target"), Model.Num(t, "above"), Model.Num(t, "below"), forTime);
@@ -145,11 +154,66 @@ public sealed class ModelAutomation : CompanionAutomation
                 case "repeat":
                     await Repeat(a, run).ConfigureAwait(false);
                     break;
+                case "wait":
+                    await WaitUntil(a, run).ConfigureAwait(false);
+                    break;
+                case "stop":
+                    throw new StopRunException(Model.Str(a, "reason") is { Length: > 0 } r ? r : "the Stop step");
                 default:
                     run.Trace.Error(null, $"Unknown action '{Model.Str(a, "type")}'");
                     break;
             }
         }
+    }
+
+    /// <summary>Wait until all conditions hold (checked on every state change), or until the timeout.</summary>
+    private async Task WaitUntil(JsonElement a, AutomationRun run)
+    {
+        var conditions = Model.Items(a, "conditions").ToList();
+        var timeout = Model.Num(a, "timeout") is { } t && t > 0 ? TimeSpan.FromSeconds(t) : (TimeSpan?)null;
+        bool Quietly()
+        {
+            var quiet = run.Trace.Quiet;
+            run.Trace.Quiet = true;
+            try
+            {
+                return Check(conditions, run);
+            }
+            finally
+            {
+                run.Trace.Quiet = quiet;
+            }
+        }
+
+        if (!Quietly())
+        {
+            run.Trace.Note(null, timeout is { } w ? $"Waiting until the conditions hold (at most {Describe(w)})" : "Waiting until the conditions hold");
+            run.Doing = timeout is { } u ? $"waiting for conditions (until {(Scheduler.Now + u).ToLocalTime():HH:mm:ss})" : "waiting for conditions";
+            var done = new TaskCompletionSource<bool>();
+            using var changes = Home.StateChanges.Subscribe(_ =>
+            {
+                if (!done.Task.IsCompleted && Quietly())
+                {
+                    done.TrySetResult(true);
+                }
+            });
+            using var timer = timeout is { } d ? Scheduler.Schedule(d, () => done.TrySetResult(false)) : null;
+            using var stop = run.Token.Register(() => done.TrySetCanceled(run.Token));
+            var met = await done.Task.ConfigureAwait(false);
+            run.Doing = "running";
+            if (!met)
+            {
+                run.Trace.Note(null, "The wait timed out");
+                if (!Model.Bool(a, "continue_on_timeout"))
+                {
+                    throw new StopRunException("the wait timed out");
+                }
+
+                return;
+            }
+        }
+
+        Check(conditions, run); // traced once: what it saw when it went on
     }
 
     private async Task Repeat(JsonElement a, AutomationRun run)
@@ -190,6 +254,7 @@ public sealed class ModelAutomation : CompanionAutomation
                     break;
                 }
 
+                run.Doing = $"repeat, round {i}";
                 var started = run.Scheduler.Now;
                 await Do(steps, run).ConfigureAwait(false);
                 var took = run.Scheduler.Now - started;

@@ -27,6 +27,7 @@ public abstract class CompanionAutomation : IDisposable
     private Task _queueTail = Task.CompletedTask; // queued mode: each run waits for the one before it
     private readonly Lock _gate = new();
     private int _waiting;
+    private readonly Dictionary<string, (DateTimeOffset Due, string What)> _timers = new(StringComparer.Ordinal);
     private bool _disposed;
 
     protected CompanionAutomation(IHome home, IScheduler scheduler, ILogger? log, string name, bool dryRun, TraceHub? hub = null, RunMode mode = RunMode.Single)
@@ -96,6 +97,45 @@ public abstract class CompanionAutomation : IDisposable
         return runs.Count;
     }
 
+    /// <summary>What it is doing now, for the live view: each run, and each "stays like that for" timer.</summary>
+    public IReadOnlyList<string> Activity
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _active.Select(r => r.Doing)
+                    .Concat(_timers.Values.Select(t => $"{t.What}: fires at {t.Due.ToLocalTime():HH:mm:ss} if it stays")).ToList();
+            }
+        }
+    }
+
+    private IDisposable Timer(string key, string what, TimeSpan wait, Action fire)
+    {
+        lock (_gate)
+        {
+            _timers[key] = (Scheduler.Now + wait, what);
+        }
+
+        var handle = Scheduler.Schedule(wait, () =>
+        {
+            lock (_gate)
+            {
+                _timers.Remove(key);
+            }
+
+            fire();
+        });
+        return System.Reactive.Disposables.Disposable.Create(() =>
+        {
+            handle.Dispose();
+            lock (_gate)
+            {
+                _timers.Remove(key);
+            }
+        });
+    }
+
     /// <summary>Start a run now, as if a trigger fired (conditions still apply).</summary>
     public void RunNow(string reason) => Fire(reason);
 
@@ -135,35 +175,41 @@ public abstract class CompanionAutomation : IDisposable
         WhenState(Target.Entity(entity), from, to, forTime);
 
     /// <summary>Like <see cref="WhenState(string, string?, string?, TimeSpan?)"/> for any entity in a target (each has its own timer).</summary>
-    protected void WhenState(Target target, string? from = null, string? to = null, TimeSpan? forTime = null)
+    protected void WhenState(Target target, string? from = null, string? to = null, TimeSpan? forTime = null, string? attribute = null)
     {
         var pendings = new Dictionary<string, IDisposable>(StringComparer.Ordinal);
         Subscribe(Home.StateChanges
-            .Where(c => c.Old != c.New && Covers(target, c.EntityId))
+            .Where(c => Covers(target, c.EntityId))
             .Subscribe(c =>
             {
                 var entity = c.EntityId;
+                var (oldValue, newValue) = attribute is null ? (c.Old, c.New) : c.Attribute(attribute);
+                if (oldValue == newValue)
+                {
+                    return;
+                }
+
                 if (pendings.Remove(entity, out var old))
                 {
                     old.Dispose();
                 }
 
-                var involvesMissing = IsMissing(c.Old) || IsMissing(c.New);
+                var involvesMissing = attribute is null ? IsMissing(c.Old) || IsMissing(c.New) : IsMissing(c.New);
                 var namesMissing = (from is not null && IsMissing(from)) || (to is not null && IsMissing(to));
                 if (involvesMissing && !namesMissing)
                 {
                     return;
                 }
 
-                if ((from is not null && c.Old != from) || (to is not null && c.New != to))
+                if ((from is not null && oldValue != from) || (to is not null && newValue != to))
                 {
                     return;
                 }
 
-                var what = $"{entity}: {c.Old ?? "?"} → {c.New ?? "?"}";
+                var what = $"{entity}{(attribute is null ? "" : "." + attribute)}: {oldValue ?? "?"} → {newValue ?? "?"}";
                 if (forTime is { } wait)
                 {
-                    pendings[entity] = Scheduler.Schedule(wait, () =>
+                    pendings[entity] = Timer($"state:{entity}:{attribute}", what, wait, () =>
                     {
                         pendings.Remove(entity);
                         Fire($"{what} for {Describe(wait)}");
@@ -214,7 +260,7 @@ public abstract class CompanionAutomation : IDisposable
                 var what = $"{entity} = {c.New} ({range})";
                 if (forTime is { } wait)
                 {
-                    pendings[entity] = Scheduler.Schedule(wait, () =>
+                    pendings[entity] = Timer($"number:{entity}", what, wait, () =>
                     {
                         pendings.Remove(entity);
                         Fire($"{what} for {Describe(wait)}");
@@ -248,6 +294,47 @@ public abstract class CompanionAutomation : IDisposable
 
         ScheduleNext();
     }
+
+    /// <summary>Fires at sunrise or sunset (from sun.sun), shifted by an offset (negative: before).</summary>
+    protected void AtSun(bool sunrise, TimeSpan offset)
+    {
+        var name = sunrise ? "sunrise" : "sunset";
+        void ScheduleNext(TimeSpan retry)
+        {
+            var text = Home.Attribute("sun.sun", sunrise ? "next_rising" : "next_setting");
+            if (!DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var at))
+            {
+                Subscribe(Scheduler.Schedule(retry, () => ScheduleNext(TimeSpan.FromMinutes(5)))); // sun.sun not there yet
+                return;
+            }
+
+            var when = at + offset;
+            if (when <= Scheduler.Now)
+            {
+                when = when.AddDays(1); // the offset put it in the past: tomorrow's (close enough within a day)
+            }
+
+            Subscribe(Scheduler.Schedule(when, () =>
+            {
+                Fire(offset == TimeSpan.Zero ? name : $"{name} {(offset < TimeSpan.Zero ? "-" : "+")}{Describe(offset.Duration())}");
+                Subscribe(Scheduler.Schedule(TimeSpan.FromMinutes(2), () => ScheduleNext(TimeSpan.FromMinutes(1))));
+            }));
+        }
+
+        ScheduleNext(TimeSpan.FromMinutes(1));
+    }
+
+    /// <summary>Fires on a Home Assistant event, optionally only when its data has the given values.</summary>
+    protected void WhenEvent(string eventType, IReadOnlyDictionary<string, string>? match = null) =>
+        Subscribe(Home.Events.Where(e => e.Type == eventType).Subscribe(e =>
+        {
+            if (match is not null && match.Any(kv => HaHome.AttributeText(e.Data, kv.Key) != kv.Value))
+            {
+                return;
+            }
+
+            Fire($"event {eventType}");
+        }));
 
     /// <summary>Fires repeatedly with the given interval.</summary>
     protected void Every(TimeSpan interval) =>
@@ -359,6 +446,11 @@ public abstract class CompanionAutomation : IDisposable
 
             await Actions(run).ConfigureAwait(false);
             run.Trace.Note(null, DryRun ? "Done (dry run: nothing was changed)" : "Done");
+        }
+        catch (StopRunException e)
+        {
+            run.Trace.Quiet = false;
+            run.Trace.Note(null, $"Stopped: {e.Message}");
         }
         catch (OperationCanceledException) when (run.Token.IsCancellationRequested)
         {

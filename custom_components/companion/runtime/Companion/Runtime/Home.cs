@@ -1,4 +1,5 @@
 #nullable enable
+using System.Globalization;
 using System.Reactive.Linq;
 using System.Text.Json;
 using NetDaemon.Client;
@@ -9,7 +10,14 @@ using NetDaemon.HassModel.Entities;
 namespace Companion.Runtime;
 
 /// <summary>A change of an entity's state (attribute-only changes have equal Old and New).</summary>
-public sealed record StateChangeInfo(string EntityId, string? Old, string? New);
+public sealed record StateChangeInfo(string EntityId, string? Old, string? New, JsonElement? OldAttributes = null, JsonElement? NewAttributes = null)
+{
+    /// <summary>An attribute's value before and after, as text (numbers in invariant culture).</summary>
+    public (string? Old, string? New) Attribute(string name) => (HaHome.AttributeText(OldAttributes, name), HaHome.AttributeText(NewAttributes, name));
+}
+
+/// <summary>A Home Assistant event: its type and data.</summary>
+public sealed record HaEventInfo(string Type, JsonElement? Data);
 
 /// <summary>
 /// The parts of Home Assistant an automation needs. Wrapping them keeps automations testable without a
@@ -25,6 +33,12 @@ public interface IHome
 
     /// <summary>Every entity with its area, device, floor and labels (for areas, labels and pools).</summary>
     IReadOnlyList<EntityInfo> AllEntities();
+
+    /// <summary>An attribute of an entity as text, or null.</summary>
+    string? Attribute(string entityId, string name);
+
+    /// <summary>Every Home Assistant event.</summary>
+    IObservable<HaEventInfo> Events { get; }
 
     /// <summary>Commands from the Companion panel (Stop, Run now).</summary>
     IObservable<CompanionCommand> Commands { get; }
@@ -49,7 +63,8 @@ public sealed class HaHome : IHome
     {
         _ha = ha;
         _runner = services?.GetService(typeof(IHomeAssistantRunner)) as IHomeAssistantRunner;
-        StateChanges = ha.StateAllChanges().Select(c => new StateChangeInfo(c.Entity.EntityId, c.Old?.State, c.New?.State));
+        StateChanges = ha.StateAllChanges().Select(c => new StateChangeInfo(c.Entity.EntityId, c.Old?.State, c.New?.State, c.Old?.AttributesJson, c.New?.AttributesJson));
+        Events = ha.Events.Select(e => new HaEventInfo(e.EventType, e.DataElement));
         Commands = ha.Events.Filter<CommandEvent>("companion_command")
             .Select(e => new CompanionCommand(e.Data?.command, e.Data?.automation));
     }
@@ -57,6 +72,23 @@ public sealed class HaHome : IHome
     public IObservable<StateChangeInfo> StateChanges { get; }
 
     public IObservable<CompanionCommand> Commands { get; }
+
+    public IObservable<HaEventInfo> Events { get; }
+
+    public string? Attribute(string entityId, string name) => AttributeText(_ha.Entity(entityId).EntityState?.AttributesJson, name);
+
+    internal static string? AttributeText(JsonElement? attributes, string name) =>
+        attributes is { ValueKind: JsonValueKind.Object } a && a.TryGetProperty(name, out var v)
+            ? v.ValueKind switch
+            {
+                JsonValueKind.String => v.GetString(),
+                JsonValueKind.Number => v.GetDouble().ToString(CultureInfo.InvariantCulture),
+                JsonValueKind.True => "true",
+                JsonValueKind.False => "false",
+                JsonValueKind.Null => null,
+                _ => v.GetRawText(),
+            }
+            : null;
 
     // The event's data as Home Assistant sends it (snake_case keys).
     private sealed record CommandEvent(string? command, string? automation);

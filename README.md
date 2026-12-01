@@ -33,10 +33,13 @@ Companion add-on and remove this repository from the add-on store's repositories
 
 - **Automations:** create, edit, pause and delete automations. New ones start in **dry run**:
   they show in the Timeline what they would do without doing it. Untick it when you trust them.
-  - Triggers: state change (from/to, "stays for"), number above/below, time of day, repeat, NetDaemon start.
+  - Triggers: state or attribute change (from/to, "stays for"), number above/below, time of day,
+    sunrise/sunset (with offset), Home Assistant event, repeat, NetDaemon start.
   - Conditions: state, number (any of / all of), time window, C# expression.
-  - Actions: any Home Assistant action, wait, **repeat** (forever, while, until, N times), **if / else**,
-    C# code.
+  - Actions: any Home Assistant action, wait, **wait until** (with a time limit), **repeat** (forever,
+    while, until, N times), **if / else**, **stop here**, C# code.
+  - **Live:** the list shows what each automation is doing right now, or that it is paused.
+  - **Earlier versions:** every save keeps the previous one; load it back from the editor.
   - **Run modes:** what happens when it triggers while still running (ignore, restart, queue, both).
   - **Run now** / **Stop** buttons; **Preview** shows what NetDaemon runs.
 - **Kill switches:** each automation has a switch in Home Assistant (`switch.companion_…`), plus
@@ -65,7 +68,8 @@ Companion add-on and remove this repository from the add-on store's repositories
   entity) highlighted.
 - **Pending changes:** saving never touches NetDaemon. **Review and apply…** (in the notice at the
   top) lists the changes and applies them. Most apply within seconds without restarting NetDaemon; only
-  new C# (and Companion updates) needs a restart, and the dialog says so first.
+  new C# (and Companion updates) needs a restart, and the dialog says so first. **Discard them** puts
+  everything back as last applied.
 - **Status:** versions, pending changes, the last apply, NetDaemon's settings and log, **Review and
   apply…** and **Restart NetDaemon**.
 

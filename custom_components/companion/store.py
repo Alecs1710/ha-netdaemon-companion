@@ -62,6 +62,8 @@ class Store:
         self.automations = base / "automations"
         self.pools = base / "pools"
         self.shapes = base / "shapes"
+        self.history = base / "history"
+        self.applied = base / "applied"  # the YAML as it was last applied, for "discard pending changes"
         self.netdaemon = base / "netdaemon"
         self.runtime = self.netdaemon / "runtime"
         self.generated = self.netdaemon / "automations"
@@ -201,7 +203,9 @@ class Store:
         if problems:
             return problems, d
         folder.mkdir(parents=True, exist_ok=True)
-        self._path(folder, d["id"]).write_text(self.dump(d), encoding="utf-8")
+        target = self._path(folder, d["id"])
+        self._keep_version(kind, original_id or d["id"], self.dump(d))
+        target.write_text(self.dump(d), encoding="utf-8")
         if original_id and original_id != d["id"]:
             self._path(folder, original_id).unlink(missing_ok=True)
             if kind == "pool":
@@ -220,6 +224,78 @@ class Store:
         if data.get("enabled", True) != enabled:
             data["enabled"] = enabled
             path.write_text(self.dump(data), encoding="utf-8")
+
+    # ------------------------------------------------------------ history
+
+    MAX_VERSIONS = 30
+
+    def _keep_version(self, kind: str, item_id: str, new_text: str) -> None:
+        """Before a file changes, keep its old version (the last MAX_VERSIONS per item)."""
+        try:
+            old = self._path(self._folder(kind), item_id)
+        except ValueError:
+            return
+        if not old.exists():
+            return
+        text = old.read_text(encoding="utf-8")
+        if text == new_text:
+            return
+        folder = self.history / kind / item_id
+        folder.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.datetime.now().astimezone().strftime("%Y%m%dT%H%M%S%f")
+        (folder / f"{stamp}.yaml").write_text(text, encoding="utf-8")
+        for extra in sorted(folder.glob("*.yaml"))[: -self.MAX_VERSIONS]:
+            extra.unlink()
+
+    def versions(self, kind: str, item_id: str) -> list[dict]:
+        """Earlier versions of an item, newest first: [{version, time, name}]."""
+        if not generator.ID.match(item_id or ""):
+            return []
+        out = []
+        for path in sorted((self.history / kind / item_id).glob("*.yaml"), reverse=True):
+            try:
+                t = datetime.datetime.strptime(path.stem, "%Y%m%dT%H%M%S%f").isoformat()
+                name = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("name", item_id)
+            except (OSError, ValueError, yaml.YAMLError):
+                continue
+            out.append({"version": path.stem, "time": t, "name": name})
+        return out
+
+    def version(self, kind: str, item_id: str, version: str) -> dict:
+        if not generator.ID.match(item_id or "") or not version.isalnum():
+            raise ValueError("bad version")
+        return self._normalize(kind, self._read(self.history / kind / item_id / f"{version}.yaml"))
+
+    def _snapshot_applied(self) -> None:
+        for kind in ("automation", "pool", "shape"):
+            src, dst = self._folder(kind), self.applied / kind
+            if dst.exists():
+                shutil.rmtree(dst)
+            dst.mkdir(parents=True, exist_ok=True)
+            for f in src.glob("*.yaml"):
+                shutil.copyfile(f, dst / f.name)
+
+    def discard(self) -> list[str]:
+        """Put automations, pools and shapes back as they were last applied. Returns what changed."""
+        if not self.applied.exists():
+            return []
+        changed = []
+        for kind in ("automation", "pool", "shape"):
+            src, folder = self.applied / kind, self._folder(kind)
+            folder.mkdir(parents=True, exist_ok=True)
+            wanted = {f.name: f.read_text(encoding="utf-8") for f in src.glob("*.yaml")}
+            for f in folder.glob("*.yaml"):
+                if f.name not in wanted:
+                    self._keep_version(kind, f.stem, "")
+                    f.unlink()
+                    changed.append(f"{kind} {f.stem} removed")
+            for name, text in wanted.items():
+                f = folder / name
+                if not f.exists() or f.read_text(encoding="utf-8") != text:
+                    self._keep_version(kind, f.stem, text)
+                    f.write_text(text, encoding="utf-8")
+                    changed.append(f"{kind} {f.stem} restored")
+        return changed
 
     def _pool_cycle_problems(self, d: dict, original_id: str | None, member_of: list[str] | None) -> list[str]:
         """A pool may not end up inside itself, directly or through other pools."""
@@ -574,6 +650,8 @@ class Store:
                 self.ensure_folders()
             changed = self.sync_runtime(dry_run)
             more, problems = self.generate_all(dry_run, switches, kill_all)
+            if not dry_run:
+                self._snapshot_applied()
             return DeployResult(now, reason, changed + more, problems)
         except OSError as e:
             return DeployResult(now, reason, error=str(e))
@@ -648,6 +726,13 @@ class Store:
     def clear_traces(self) -> None:
         for f in self.traces.glob("*.jsonl"):
             f.unlink()
+
+    def read_status(self) -> dict:
+        """What NetDaemon's automations are doing now (written by the runtime every few seconds)."""
+        try:
+            return json.loads((self.base / "status.json").read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            return {"automations": []}
 
     def read_manifest(self) -> dict:
         try:

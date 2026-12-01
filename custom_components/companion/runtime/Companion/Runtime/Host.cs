@@ -35,15 +35,18 @@ public sealed class CompanionHost : IDisposable
     private readonly AutomationTracer _tracer;
     private string? _killAll;
     private string _loadedHash = "";
+    private readonly string? _statusPath;
+    private string _lastStatus = "";
     private DateTime _seen;
 
     public CompanionHost(IHaContext ha, IScheduler scheduler, ILogger<CompanionHost> log, IServiceProvider services)
-        : this(new HaHome(ha, services), scheduler, log, ha, DefaultModelPath, TraceHub.Default, poll: true)
+        : this(new HaHome(ha, services), scheduler, log, ha, DefaultModelPath, TraceHub.Default, poll: true, statusPath: "/config/companion/status.json")
     {
     }
 
-    public CompanionHost(IHome home, IScheduler scheduler, ILogger? log, IHaContext? ha, string modelPath, TraceHub hub, bool poll = false)
+    public CompanionHost(IHome home, IScheduler scheduler, ILogger? log, IHaContext? ha, string modelPath, TraceHub hub, bool poll = false, string? statusPath = null)
     {
+        _statusPath = statusPath;
         _home = home;
         _scheduler = scheduler;
         _log = log;
@@ -57,7 +60,11 @@ public sealed class CompanionHost : IDisposable
         Reload();
         if (poll)
         {
-            _subscriptions.Add(scheduler.SchedulePeriodic(Poll, Reload));
+            _subscriptions.Add(scheduler.SchedulePeriodic(Poll, () =>
+            {
+                Reload();
+                WriteStatus();
+            }));
         }
     }
 
@@ -166,6 +173,43 @@ public sealed class CompanionHost : IDisposable
 
         _tracer.Run("loading your automations").Note(null,
             $"Loaded: {added} new, {changed} changed, {removed} removed, {kept} unchanged; {Pools.Definitions.Count} pools.");
+    }
+
+    /// <summary>What every automation is doing now, as JSON (for the panel's live view).</summary>
+    public string Status()
+    {
+        lock (_gate)
+        {
+            var automations = _automations.Values.Select(v => v.Automation).OrderBy(a => a.Id, StringComparer.Ordinal)
+                .Select(a => new { id = a.Id, name = a.Name, paused = a.Paused, activity = a.Activity });
+            return JsonSerializer.Serialize(new { automations });
+        }
+    }
+
+    private void WriteStatus()
+    {
+        if (_statusPath is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var status = Status();
+            if (status == _lastStatus)
+            {
+                return;
+            }
+
+            var json = status.Insert(1, $"\"time\":\"{DateTimeOffset.UtcNow:o}\",");
+            File.WriteAllText(_statusPath + ".tmp", json, new UTF8Encoding(false));
+            File.Move(_statusPath + ".tmp", _statusPath, overwrite: true);
+            _lastStatus = status;
+        }
+        catch (Exception e)
+        {
+            _log?.LogDebug(e, "Could not write {Path}", _statusPath);
+        }
     }
 
     private (bool Paused, string Reason) PausedBySwitch(ModelAutomation a)

@@ -16,6 +16,10 @@ internal sealed class FakeHome : IHome
     public IObservable<StateChangeInfo> StateChanges => _changes;
     public Subject<CompanionCommand> CommandSubject { get; } = new();
     public IObservable<CompanionCommand> Commands => CommandSubject;
+    public Subject<HaEventInfo> EventSubject { get; } = new();
+    public IObservable<HaEventInfo> Events => EventSubject;
+    public Dictionary<string, Dictionary<string, string>> Attributes { get; } = new();
+    public string? Attribute(string entityId, string name) => Attributes.GetValueOrDefault(entityId)?.GetValueOrDefault(name);
 
     public IReadOnlyList<EntityInfo> AllEntities() => Registry.ToList();
 
@@ -26,6 +30,8 @@ internal sealed class FakeHome : IHome
     }
 
     public string? State(string entityId) => _states.GetValueOrDefault(entityId);
+
+    public void Changes(StateChangeInfo change) => _changes.OnNext(change);
 
     public void Set(string entityId, string? state)
     {

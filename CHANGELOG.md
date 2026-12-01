@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.0
+
+- **New triggers:** sunrise / sunset (with an offset before or after), any Home Assistant event (optionally only with certain data), and a state trigger on an **attribute** (like a TV's source).
+- **New actions:** **Wait until** (conditions, checked on every change, with an optional time limit: stop or go on when it runs out) and **Stop here** (with a reason for the Timeline).
+- **Live view:** the automation list shows what each automation is doing right now (waiting until when, which repeat round, "stays on for" timers about to fire) or that it is paused, refreshed every few seconds.
+- **History:** every save keeps the previous version (the last 30 per automation, pool or shape). **Earlier versions** in the editor loads one back; save to keep it.
+- **Discard pending changes:** in the apply dialog, puts everything back as it was last applied (the discarded versions stay in the history).
+
 ## 2.2.0
 
 - **Shapes:** blueprints for pools. A shape has named slots, like "switch: a switch" and "power: a power sensor" (optionally of some device classes), or a slot that holds a pool of another shape.

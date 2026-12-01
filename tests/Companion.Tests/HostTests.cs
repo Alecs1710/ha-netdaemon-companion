@@ -172,6 +172,58 @@ public class HostTests : IDisposable
         Assert.Equal("sensor.meter_b_power", seen);
     }
 
+    private static object Auto(string id, object[] triggers, object[] actions) => new
+    {
+        id, name = id, dry_run = false, mode = "single", triggers, conditions = Array.Empty<object>(), actions,
+    };
+
+    private static readonly object KitchenOn = new { type = "state", target = new { entity_id = new[] { "light.kitchen" } }, match = "any", states = new[] { "on" } };
+    private static readonly object TurnOffHall = new { type = "service", service = "light.turn_off", target = new { entity_id = new[] { "light.hall" } } };
+
+    [Fact]
+    public void Wait_until_goes_on_when_conditions_hold_or_stops_on_timeout_and_shows_in_the_status()
+    {
+        _home.Set("light.kitchen", "off");
+        var go = new object[] { new { type = "state", target = new { entity_id = new[] { "input_button.go" } } } };
+        var path = Model(new { pools = Array.Empty<object>(), automations = new[] {
+            Auto("w", go, [new { type = "wait", conditions = new[] { KitchenOn }, timeout = 60 }, TurnOffHall]) } });
+        using var host = new CompanionHost(_home, _clock, null, null, path, _hub);
+        Press();
+        _clock.AdvanceBy(TimeSpan.FromSeconds(10));
+        Assert.Contains("waiting for conditions", host.Status(), StringComparison.Ordinal);
+        _home.Set("light.kitchen", "on");
+        Assert.Equal(["light.turn_off light.hall"], _home.Calls);
+
+        _home.Set("light.kitchen", "off");
+        Press();
+        _clock.AdvanceBy(TimeSpan.FromSeconds(61));
+        Assert.Single(_home.Calls);
+        Assert.Contains(_sink.Records, r => r.Text == "Stopped: the wait timed out");
+    }
+
+    [Fact]
+    public void Attribute_event_sun_triggers_and_the_stop_step()
+    {
+        _home.Attributes["sun.sun"] = new() { ["next_setting"] = _clock.Now.AddHours(2).ToString("o") };
+        var path = Model(new { pools = Array.Empty<object>(), automations = new[] {
+            Auto("attr", [new { type = "state", target = new { entity_id = new[] { "media_player.tv" } }, attribute = "source", to = "HDMI 2" }], [TurnOffHall]),
+            Auto("evt", [new { type = "event", event_type = "doorbell", data = new { button = "front" } }], [TurnOffHall, new { type = "stop", reason = "enough" }, TurnOffHall]),
+            Auto("sun", [new { type = "sun", @event = "sunset", offset = -1800 }], [TurnOffHall]) } });
+        using var host = new CompanionHost(_home, _clock, null, null, path, _hub);
+        JsonElement Attrs(string source) => JsonDocument.Parse($"{{\"source\":\"{source}\"}}").RootElement;
+        _home.Set("media_player.tv", "on");
+        _home.Changes(new StateChangeInfo("media_player.tv", "on", "on", Attrs("HDMI 1"), Attrs("HDMI 2")));
+        Assert.Single(_home.Calls);
+        _home.EventSubject.OnNext(new HaEventInfo("doorbell", JsonDocument.Parse("{\"button\":\"back\"}").RootElement));
+        _home.EventSubject.OnNext(new HaEventInfo("doorbell", JsonDocument.Parse("{\"button\":\"front\"}").RootElement));
+        Assert.Equal(2, _home.Calls.Count); // the stop step ended the run before its second action
+        Assert.Contains(_sink.Records, r => r.Text == "Stopped: enough");
+        _clock.AdvanceBy(TimeSpan.FromMinutes(89));
+        Assert.Equal(2, _home.Calls.Count);
+        _clock.AdvanceBy(TimeSpan.FromMinutes(2));
+        Assert.Equal(3, _home.Calls.Count); // 30 min before sunset
+    }
+
     [Fact]
     public void The_generated_sample_model_loads()
     {
