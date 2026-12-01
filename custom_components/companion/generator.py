@@ -188,6 +188,33 @@ def seconds(value):
     return v
 
 
+# Action types that hold their own steps: repeat (actions, plus conditions for while/until) and
+# if (conditions, actions, else).
+NESTED = {"repeat": ("conditions", "actions"), "if": ("conditions", "actions", "else")}
+
+
+def _normalize_steps(items, key):
+    steps = []
+    for x in items or []:
+        if not isinstance(x, dict):
+            continue
+        step = dict(x)
+        if key != "actions" or step.get("type") == "service":
+            if step.get("type") in ("state", "not_state", "number", "service"):
+                step["target"] = {k: v for k, v in _step_target(step).items() if v}
+                step.pop("entity", None)
+                step.pop("targets", None)
+        if key == "conditions" and step.get("type") in ("state", "not_state", "number"):
+            step["match"] = "all" if step.get("match") == "all" else "any"
+        if step.get("type") == "service" and "action" in step and not step.get("service"):
+            step["service"] = step.pop("action")
+        if key == "actions" and step.get("type") in NESTED:
+            for inner in NESTED[step["type"]]:
+                step[inner] = _normalize_steps(step.get(inner), "conditions" if inner == "conditions" else "actions")
+        steps.append(step)
+    return steps
+
+
 def normalize(defn):
     """Fill defaults and move legacy fields into targets; returns a new dict."""
     d = dict(defn or {})
@@ -195,24 +222,26 @@ def normalize(defn):
     d["id"] = str(d.get("id") or slug(d["name"]))
     d["enabled"] = bool(d.get("enabled", True))
     d["dry_run"] = bool(d.get("dry_run", False))
+    d["mode"] = d.get("mode") if d.get("mode") in MODES else "single"
     for key in ("triggers", "conditions", "actions"):
-        steps = []
-        for x in d.get(key) or []:
-            if not isinstance(x, dict):
-                continue
-            step = dict(x)
-            if key != "actions" or step.get("type") == "service":
-                if step.get("type") in ("state", "not_state", "number", "service"):
-                    step["target"] = {k: v for k, v in _step_target(step).items() if v}
-                    step.pop("entity", None)
-                    step.pop("targets", None)
-            if key == "conditions" and step.get("type") in ("state", "not_state", "number"):
-                step["match"] = "all" if step.get("match") == "all" else "any"
-            if step.get("type") == "service" and "action" in step and not step.get("service"):
-                step["service"] = step.pop("action")
-            steps.append(step)
-        d[key] = steps
+        d[key] = _normalize_steps(d.get(key), key)
     return d
+
+
+MODES = ("single", "restart", "queued", "parallel")
+
+
+def walk_steps(d):
+    """Every trigger, condition and action of a (normalized) automation, including nested ones."""
+    def walk(steps):
+        for s in steps:
+            yield s
+            for inner in NESTED.get(s.get("type"), ()) if "type" in s else ():
+                if isinstance(s.get(inner), list):
+                    yield from walk(s[inner])
+    yield from walk(d.get("triggers", []))
+    yield from walk(d.get("conditions", []))
+    yield from walk(d.get("actions", []))
 
 
 def _pool_rows(value):
@@ -236,6 +265,7 @@ def normalize_pool(defn):
         d["include"] = [{"target": d.get("target"), "only": d.get("domains")}]
     d.pop("target", None)
     d.pop("domains", None)
+    d.pop("member_of", None)  # stored in the parent pools, not here
     d["include"] = _pool_rows(d.get("include"))
     d["exclude"] = _pool_rows(d.get("exclude"))
     return d

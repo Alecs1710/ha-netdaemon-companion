@@ -56,6 +56,32 @@ class StoreTests(unittest.TestCase):
         self.assertIn("id: living_lights", text)
         self.assertIn("id: house", text)
 
+    def test_member_of_adds_and_removes_the_pool_in_other_pools(self):
+        self.store.save("pool", POOL)
+        self.store.save("pool", {"id": "house", "name": "House", "include": [{"target": {"floor_id": ["ground"]}}]})
+        self.store.save("pool", {"id": "plugs", "name": "Plugs", "include": [{"target": {"label_id": ["plug"]}}]})
+        self.assertEqual([], self.store.save("pool", {**POOL, "member_of": ["house", "plugs"]}, original_id="living_lights")[0])
+        self.assertIn("living_lights", self.store.get("pool", "house")["include"][0]["target"]["pool_id"])
+        self.assertEqual(["house", "plugs"], next(p for p in self.store.list_pools() if p["id"] == "living_lights")["member_of"])
+        self.store.save("pool", {**POOL, "member_of": ["plugs"]}, original_id="living_lights")
+        self.assertNotIn("pool_id", self.store.get("pool", "house")["include"][0]["target"])
+
+    def test_a_pool_cannot_end_up_inside_itself(self):
+        self.store.save("pool", POOL)
+        self.store.save("pool", {"id": "house", "name": "House", "include": [{"target": {"pool_id": ["living_lights"]}}]})
+        problems = self.store.save("pool", {**POOL, "include": [{"target": {"pool_id": ["house"]}}]}, original_id="living_lights")[0]
+        self.assertIn("inside itself", problems[0])
+        problems = self.store.save("pool", {"id": "house", "name": "House", "include": [{"target": {"area_id": ["x"]}}], "member_of": ["house"]}, original_id="house")[0]
+        self.assertIn("member of itself", problems[0])
+
+    def test_renaming_a_pool_updates_everything_that_uses_it(self):
+        self.store.save("pool", POOL)
+        self.store.save("pool", {"id": "house", "name": "House", "include": [{"target": {"pool_id": ["living_lights"]}}]})
+        self.store.save("automation", AUTOMATION)
+        self.assertEqual([], self.store.save("pool", {**POOL, "id": "living"}, original_id="living_lights")[0])
+        self.assertEqual(["living"], self.store.get("pool", "house")["include"][0]["target"]["pool_id"])
+        self.assertEqual(["living"], self.store.get("automation", "lights_off_at_night")["actions"][0]["target"]["pool_id"])
+
     def test_older_pools_are_read_as_one_row(self):
         self.store.pools.mkdir(parents=True, exist_ok=True)
         (self.store.pools / "old.yaml").write_text("id: old\nname: Old\ntarget: {area_id: [salon]}\ndomains: [light]\n")

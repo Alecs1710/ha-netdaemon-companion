@@ -43,12 +43,6 @@ const SECTIONS = [
   ["actions", "Actions", "Done in order.", "Add action", MDI.action],
 ];
 const TARGET_KEYS = ["entity_id", "device_id", "area_id", "floor_id", "label_id"];
-// What a pool member can be: [key in the target, name, icon, Home Assistant selector to pick one].
-const MEMBER_KINDS = [
-  ["entity_id", "Entity", MDI.entity, { entity: {} }], ["device_id", "Device", MDI.device, { device: {} }],
-  ["area_id", "Area", MDI.area, { area: {} }], ["floor_id", "Floor", MDI.floor, { floor: {} }],
-  ["label_id", "Label", MDI.label, { label: {} }], ["pool_id", "Pool", MDI.pool, null],
-];
 
 // Home Assistant loads its editor controls lazily; loading the automation editor makes them available.
 async function loadHaElements() {
@@ -115,15 +109,8 @@ ha-card{display:block;margin-bottom:16px}
 .item-end{flex:none;display:flex;align-items:center}
 .fab{display:inline-flex;align-items:center;gap:12px;height:56px;padding:0 20px 0 16px;border:none;border-radius:16px;background:var(--primary-color);color:var(--text-primary-color,#fff);font:inherit;font-size:14px;font-weight:500;letter-spacing:.1px;cursor:pointer;box-shadow:0 3px 5px -1px rgba(0,0,0,.2),0 6px 10px rgba(0,0,0,.14)}
 .fab:hover{filter:brightness(1.08)}
-.member{display:flex;align-items:center;gap:12px;padding:8px 4px 8px 16px;border-top:1px solid var(--c-outline)}
-.member:first-child{border-top:none}
-.member .item-icon{align-self:flex-start;margin-top:2px}
-.member .filters{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
 button.chip{border:1px solid var(--c-outline);background:transparent;cursor:pointer;font:inherit;font-size:12px;line-height:20px}
 button.chip.on{background:color-mix(in srgb,var(--primary-color) 18%,transparent);color:var(--primary-color);border-color:transparent}
-.add-bar{display:flex;gap:8px;flex-wrap:wrap;padding:12px 16px 16px;border-top:1px solid var(--c-outline)}
-.picker{padding:12px 16px 0;display:flex;gap:8px;align-items:center}
-.picker ha-selector{flex:1}
 .chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .chip{display:inline-flex;align-items:center;font-size:12px;font-weight:500;line-height:20px;padding:0 8px;border-radius:10px;background:var(--c-tint);color:var(--secondary-text-color);white-space:nowrap}
 .chip.ok{background:color-mix(in srgb,var(--success-color,#43a047) 15%,transparent);color:var(--success-color,#43a047)}
@@ -705,47 +692,40 @@ class CompanionPanel extends HTMLElement {
   _closeModal() { this._modalEl?.remove(); this._modalEl = null; }
 
   // ---------------------------------------------------------------- pools
-  // Stored as rows ({target, only}); edited as a flat list of members, one thing each.
-  static _members(rows) {
-    const out = [];
-    for (const r of rows || []) for (const [k] of MEMBER_KINDS) for (const id of r.target?.[k] || []) out.push({ key: k, id, only: [...(r.only || [])] });
-    return out;
+  // A pool is stored as rows ({target, only}). The editor shows one "Contains" and one "Leave out" target
+  // (Home Assistant's picker plus a pools picker); rows with an "only" filter from older versions are kept.
+  static _merge(rows) {
+    const t = {};
+    for (const r of rows || []) if (!r.only?.length) for (const [k, v] of Object.entries(r.target || {})) t[k] = [...new Set([...(t[k] || []), ...v])];
+    return t;
   }
-  static _rows(members) { return members.map((m) => ({ target: { [m.key]: [m.id] }, ...(m.only?.length ? { only: m.only } : {}) })); }
-
-  _memberName(m) {
-    const h = this._hass;
-    if (m.key === "entity_id") return this._name(m.id);
-    if (m.key === "area_id") return h.areas?.[m.id]?.name || m.id;
-    if (m.key === "device_id") return h.devices?.[m.id]?.name_by_user || h.devices?.[m.id]?.name || m.id;
-    if (m.key === "floor_id") return h.floors?.[m.id]?.name || m.id;
-    if (m.key === "label_id") return this._labels?.[m.id]?.name || m.id;
-    return this._pools.find((p) => p.id === m.id)?.name || m.id;
+  static _withMerged(rows, target) {
+    const kept = (rows || []).filter((r) => r.only?.length);
+    return Object.values(target).some((v) => v?.length) ? [{ target }, ...kept] : kept;
   }
 
   async _poolList(view) {
     await this._loadPools();
     const items = this._pools.map((p) => {
       const ids = p.broken ? [] : this._resolvePool(p, new Set([p.id]));
-      const n = CompanionPanel._members(p.include).length, left = CompanionPanel._members(p.exclude).length;
+      const parents = (p.member_of || []).map((id) => this._pools.find((x) => x.id === id)?.name || id);
       return this._item({ icon: MDI.pool, head: p.name, onclick: () => this._open("pool", p.id),
-        sub: p.broken || `${ids.length} entit${ids.length === 1 ? "y" : "ies"} · ${n} member${n === 1 ? "" : "s"}${left ? ` · ${left} left out` : ""}` });
+        sub: p.broken || `${ids.length} entit${ids.length === 1 ? "y" : "ies"}${(p.exclude || []).length ? " · with exceptions" : ""}${parents.length ? ` · in ${parents.join(", ")}` : ""}` });
     });
     view.replaceChildren(el("ha-card", {},
       el("div", { class: "card-header" }, el("h2", { text: "Pools" })),
-      el("p", { class: "intro", text: "A pool is a reusable list of entities. Add entities, devices, areas, floors, labels and other pools to it, as many of each as you like; take things out under “Leave out”. It stays up to date: a new light in an area is in the pool right away. Use pools in triggers, conditions, actions, other pools and C#." }),
+      el("p", { class: "intro", text: "A pool is a reusable list of entities: pick entities, devices, areas, floors, labels and other pools. It stays up to date (a new light in an area is in the pool right away), and a pool can be inside other pools. Use pools in triggers, conditions, actions and C#." }),
       items.length ? el("div", { class: "list" }, items) : el("div", { class: "empty", text: "No pools yet. Create one with “New pool”." })));
   }
-  _newPool() { this._editing = { kind: "pool", originalId: null, problems: [], item: { name: "", id: "", include: [], exclude: [] } }; this._render(); }
+  _newPool() { this._editing = { kind: "pool", originalId: null, problems: [], item: { name: "", id: "", include: [], exclude: [], member_of: [] } }; this._render(); }
 
   _poolEditor(view) {
     const ed = this._editing, p = ed.item;
-    ed.members = ed.members || { include: CompanionPanel._members(p.include), exclude: CompanionPanel._members(p.exclude) };
-    const sync = () => { p.include = CompanionPanel._rows(ed.members.include); p.exclude = CompanionPanel._rows(ed.members.exclude); };
+    p.member_of = p.member_of || [];
     const self = () => new Set([p.id, ed.originalId].filter(Boolean));
+    const others = () => this._poolOptions().filter((o) => !self().has(o.value));
     const result = el("div", { class: "members" });
     const drawResult = () => {
-      sync();
       const ids = this._resolvePool(p, self());
       result.replaceChildren(
         el("p", { class: "count", text: `${ids.length} entit${ids.length === 1 ? "y" : "ies"}` }),
@@ -754,81 +734,44 @@ class CompanionPanel extends HTMLElement {
     const details = this._form([
       { name: "name", label: "Name", required: true, selector: { text: {} } },
       { name: "id", label: "Id", helper: "Use it in C# as Pools.Entities(\"id\").", selector: { text: {} } },
-    ], { name: p.name, id: p.id }, (v) => {
+      { name: "member_of", label: "Member of", helper: others().length ? "Put this pool inside other pools." : "No other pools yet.", selector: { select: { multiple: true, mode: "dropdown", options: others() } } },
+    ], { name: p.name, id: p.id, member_of: p.member_of }, (v) => {
       if (!ed.originalId && v.name !== p.name && (!p.id || p.id === slug(p.name))) v = { ...v, id: slug(v.name) };
-      p.name = v.name; p.id = v.id;
+      p.name = v.name; p.id = v.id; p.member_of = v.member_of || [];
       details.data = v;
     });
+    // Home Assistant's target picker has its own "Exclude target" (value.exclude); it edits the pool's
+    // exceptions. Pools to leave out have their own picker.
+    const split = (rows) => { const t = CompanionPanel._merge(rows); const pools = t.pool_id || []; delete t.pool_id; return [t, pools]; };
+    const clean = (x) => { const t = {}; for (const k of TARGET_KEYS) { const v = x?.[k]; if (v != null && (!Array.isArray(v) || v.length)) t[k] = Array.isArray(v) ? v : [v]; } return t; };
+    const [inc, incPools] = split(p.include);
+    const [exc, excPools] = split(p.exclude);
+    const state = { target: { ...inc, ...(Object.keys(exc).length ? { exclude: exc } : {}) }, pools: incPools, leave_out_pools: excPools };
+    const update = () => {
+      p.include = CompanionPanel._withMerged(p.include, { ...clean(state.target), ...(state.pools.length ? { pool_id: state.pools } : {}) });
+      p.exclude = CompanionPanel._withMerged(p.exclude, { ...clean(state.target.exclude), ...(state.leave_out_pools.length ? { pool_id: state.leave_out_pools } : {}) });
+      drawResult();
+    };
+    const kept = [...p.include, ...p.exclude].filter((r) => r.only?.length);
+    const contains = this._form([
+      { name: "target", label: "Entities, devices, areas, floors and labels", selector: { target: {} } },
+      { name: "pools", label: "Pools", helper: others().length ? undefined : "No other pools yet.", selector: { select: { multiple: true, mode: "dropdown", options: others() } } },
+    ], { target: state.target, pools: state.pools }, (v) => { state.target = v.target || {}; state.pools = v.pools || []; contains.data = v; update(); });
+    const leaveOut = this._form([
+      { name: "leave_out_pools", label: "Leave out these pools", helper: "Their entities are taken out, even if something above includes them.", selector: { select: { multiple: true, mode: "dropdown", options: others() } } },
+    ], { leave_out_pools: state.leave_out_pools }, (v) => { state.leave_out_pools = v.leave_out_pools || []; leaveOut.data = v; update(); });
+    const containsCard = el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Contains" })),
+      el("p", { class: "intro", text: "Everything you pick is in the pool. To leave something out (like one plug of an area), use “Exclude target” or open an item. Areas, devices, floors and labels leave out settings and diagnostic entities, like in Home Assistant; pick those as entities to include them." }),
+      el("div", { class: "card-content" }, contains,
+        excPools.length || !others().length ? null : el("ha-button", { appearance: "plain", size: "small", onclick: (e) => { e.currentTarget.replaceWith(leaveOut); } }, el("ha-svg-icon", { slot: "start", ".path": MDI.plus }), "Leave out pools"),
+        excPools.length ? leaveOut : null,
+        kept.length ? el("p", { class: "hint", text: `Also kept from an earlier version: ${kept.map((r) => `${this._targetText(r.target)} (only ${r.only.join(", ")})`).join("; ")}.` }) : null));
     drawResult();
     view.replaceChildren(
       ...ed.problems.map((x) => this._alert("error", x)),
       el("ha-card", {}, el("div", { class: "card-header" }, ed.titleEl = el("h2", { text: ed.originalId ? p.name || "Pool" : "New pool" })), el("div", { class: "card-content" }, details)),
-      this._memberCard(ed.members.include, "Contains", "Everything these cover is in the pool.", self, drawResult),
-      this._memberCard(ed.members.exclude, "Leave out", "Optional. Anything these cover is taken out of the pool, even if something above includes it.", self, drawResult),
+      containsCard,
       el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "In this pool right now" })), result));
-  }
-
-  // A card with a flat list of members (one entity, device, area, floor, label or pool each) and buttons to add more.
-  _memberCard(list, title, help, self, changed) {
-    const body = el("div");
-    const picker = el("div");
-    const draw = () => {
-      body.replaceChildren(...list.map((m, i) => this._memberRow(m, self, () => { list.splice(i, 1); draw(); changed(); }, changed)));
-      if (!list.length) body.append(el("p", { class: "intro", text: "Nothing here yet. Add something below." }));
-    };
-    const pick = (kind) => {
-      const [key, name, , selector] = kind;
-      const options = this._poolOptions().filter((o) => !self().has(o.value));
-      const sel = this._live_(el("ha-selector", {
-        ".hass": this._hass, ".label": `Choose ${name.toLowerCase()}`,
-        ".selector": selector || { select: { mode: "dropdown", options } },
-      }));
-      sel.addEventListener("value-changed", (ev) => {
-        ev.stopPropagation();
-        const v = ev.detail.value;
-        if (!v) return;
-        if (!list.some((m) => m.key === key && m.id === v)) list.push({ key, id: v, only: [] });
-        picker.replaceChildren(); draw(); changed();
-      });
-      picker.replaceChildren(el("div", { class: "picker" }, sel,
-        el("ha-icon-button", { ".path": MDI.close, ".label": "Cancel", title: "Cancel", onclick: () => picker.replaceChildren() })));
-    };
-    const hasOtherPools = () => this._poolOptions().some((o) => !self().has(o.value));
-    draw();
-    return el("ha-card", {},
-      el("div", { class: "card-header" }, el("h2", { text: title })),
-      el("p", { class: "intro", text: help }),
-      body, picker,
-      el("div", { class: "add-bar" }, MEMBER_KINDS.map((kind) => {
-        const disabled = kind[0] === "pool_id" && !hasOtherPools();
-        return el("ha-button", { appearance: "filled", variant: "neutral", size: "small", ".disabled": disabled,
-          title: disabled ? "Create another pool first" : `Add ${kind[1].toLowerCase()}`, onclick: () => !disabled && pick(kind) },
-          el("ha-svg-icon", { slot: "start", ".path": MDI.plus }), kind[1]);
-      })));
-  }
-
-  _memberRow(m, self, remove, changed) {
-    const kind = MEMBER_KINDS.find((k) => k[0] === m.key);
-    const text = el("div", { class: "item-text" });
-    const draw = () => {
-      // What this member covers before and after its "only" filter, by kind.
-      const all = this._resolve({ [m.key]: [m.id] }, self());
-      const counts = {};
-      for (const id of all) { const d = id.split(".")[0]; counts[d] = (counts[d] || 0) + 1; }
-      const n = this._resolveRow({ target: { [m.key]: [m.id] }, only: m.only }, self()).length;
-      const domains = Object.keys(counts).sort();
-      const filters = m.key !== "entity_id" && domains.length > 1 ? el("div", { class: "filters" },
-        el("span", { class: "item-sub", text: "Only:" }),
-        domains.map((d) => el("button", { class: `chip${m.only.includes(d) ? " on" : ""}`, title: m.only.includes(d) ? `Stop limiting to ${d}` : `Only ${d}`,
-          onclick: () => { m.only = m.only.includes(d) ? m.only.filter((x) => x !== d) : [...m.only, d]; draw(); changed(); } }, `${d} ${counts[d]}`))) : null;
-      text.replaceChildren(...[
-        el("div", { class: "item-head", text: this._memberName(m) }),
-        el("div", { class: "item-sub", text: `${kind[1]}${m.key === "entity_id" ? ` · ${m.id}` : ` · ${n} entit${n === 1 ? "y" : "ies"}${m.only.length ? ` (only ${m.only.join(", ")})` : ""}`}` }),
-        filters].filter(Boolean));
-    };
-    draw();
-    return el("div", { class: "member" }, el("ha-svg-icon", { class: "item-icon", ".path": kind[2] }), text,
-      el("ha-icon-button", { ".path": MDI.delete, ".label": "Remove", title: "Remove", onclick: remove }));
   }
 
   // ---------------------------------------------------------------- timeline

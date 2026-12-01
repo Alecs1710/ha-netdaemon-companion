@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0
+
+- **Pool editor uses Home Assistant's own picker again**, plus a **Pools** picker that is always there. To leave something out (like one plug of an area), use the picker's own **Exclude target**; **Leave out pools** takes whole pools out.
+- **Member of:** put a pool inside other pools from the pool itself. Companion refuses a pool that would end up inside itself.
+- Renaming a pool's id updates every pool and automation that uses it.
+- The "only kind" filter is gone from the editor; pools that use it keep working and show it.
+
 ## 1.3.0
 
 - **Saving no longer restarts NetDaemon.** Changes you save are **pending**: a notice at the top lists them, and **Review and apply…** shows what will change and asks before restarting NetDaemon. Enabling, disabling, deleting and importing work the same way, and so does a Companion update (shown as "Companion update").

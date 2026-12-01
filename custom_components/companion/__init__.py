@@ -174,6 +174,9 @@ async def ws_get(hass, connection, msg):
     except Exception:  # noqa: BLE001 - missing or unreadable file
         connection.send_error(msg["id"], "not_found", "Not found.")
         return
+    if msg["kind"] == "pool":
+        pools = await _run(hass, store.list_pools)
+        item["member_of"] = next((p.get("member_of", []) for p in pools if p["id"] == msg["item_id"]), [])
     key = msg["item_id"] if msg["kind"] == "automation" else f"pool:{msg['item_id']}"
     connection.send_result(msg["id"], {"item": item, "problems": store.problems.get(key, [])})
 

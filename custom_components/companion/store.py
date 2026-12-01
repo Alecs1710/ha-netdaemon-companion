@@ -78,14 +78,21 @@ class Store:
     def pool_ids(self) -> set[str]:
         return {p.stem for p in self.pools.glob("*.yaml")}
 
-    def list_pools(self) -> list[dict]:
+    def list_pools(self, with_parents: bool = True) -> list[dict]:
         out = []
         for path in sorted(self.pools.glob("*.yaml")):
             try:
                 out.append(generator.normalize_pool(self._read(path)))
             except (OSError, ValueError, yaml.YAMLError) as e:
                 out.append({"id": path.stem, "name": path.stem, "broken": f"Cannot read {path.name}: {e}"})
+        if with_parents:
+            for p in out:
+                p["member_of"] = [q["id"] for q in out if not q.get("broken") and q["id"] != p["id"] and p["id"] in self._included_pools(q)]
         return out
+
+    @staticmethod
+    def _included_pools(pool: dict) -> list[str]:
+        return [x for row in pool.get("include", []) for x in row["target"].get("pool_id", [])]
 
     def list_automations(self) -> list[dict]:
         out = []
@@ -115,7 +122,14 @@ class Store:
             return False
 
     def save(self, kind: str, defn: dict, original_id: str | None = None) -> tuple[list[str], dict]:
-        """Validate and save. Returns (problems, saved definition)."""
+        """Validate and save. Returns (problems, saved definition).
+
+        A pool may carry "member_of" (pool ids): it is then added to exactly those pools. Renaming an id
+        updates every pool and automation that uses it."""
+        member_of = None
+        if kind == "pool" and isinstance(defn, dict) and "member_of" in defn:
+            defn = dict(defn)
+            member_of = [str(x) for x in defn.pop("member_of") or []]
         if kind == "automation":
             d = generator.normalize(defn)
             problems = generator.validate(d, self.pool_ids())
@@ -126,13 +140,99 @@ class Store:
             folder = self.pools
         if not problems and (original_id != d["id"]) and self.exists(kind, d["id"]):
             problems = [f"Something with the id '{d['id']}' already exists. Choose another name or id."]
+        if not problems and kind == "pool":
+            problems = self._pool_cycle_problems(d, original_id, member_of)
         if problems:
             return problems, d
         folder.mkdir(parents=True, exist_ok=True)
         self._path(folder, d["id"]).write_text(self.dump(d), encoding="utf-8")
         if original_id and original_id != d["id"]:
             self._path(folder, original_id).unlink(missing_ok=True)
+            if kind == "pool":
+                self._rename_everywhere(original_id, d["id"])
+        if member_of is not None:
+            self._set_parents(d["id"], member_of)
         return [], d
+
+    def _pool_cycle_problems(self, d: dict, original_id: str | None, member_of: list[str] | None) -> list[str]:
+        """A pool may not end up inside itself, directly or through other pools."""
+        pools = {p["id"]: p for p in self.list_pools(with_parents=False) if not p.get("broken")}
+        graph = {pid: set(generator.pool_references(p)) for pid, p in pools.items() if pid not in (original_id, d["id"])}
+        graph = {pid: {d["id"] if r == original_id else r for r in refs} for pid, refs in graph.items()}
+        graph[d["id"]] = set(generator.pool_references(d))
+        if member_of is not None:
+            for pid, refs in graph.items():
+                if pid != d["id"] and pid not in member_of:
+                    refs.discard(d["id"])
+            for parent in member_of:
+                if parent not in graph:
+                    return [f"There is no pool '{parent}' to be a member of."]
+                if parent == d["id"]:
+                    return ["A pool cannot be a member of itself."]
+                graph[parent].add(d["id"])
+        path: list[str] = []
+
+        def walk(node: str, seen: set[str]) -> bool:
+            for nxt in sorted(graph.get(node, ())):
+                if nxt == d["id"]:
+                    path.append(nxt)
+                    return True
+                if nxt not in seen:
+                    seen.add(nxt)
+                    path.append(nxt)
+                    if walk(nxt, seen):
+                        return True
+                    path.pop()
+            return False
+
+        if walk(d["id"], set()):
+            names = [pools.get(x, {}).get("name", x) if x != d["id"] else d["name"] for x in [d["id"], *path]]
+            return ["This would put the pool inside itself: " + " → ".join(names) + "."]
+        return []
+
+    def _set_parents(self, pool_id: str, parents: list[str]) -> None:
+        for p in self.list_pools(with_parents=False):
+            if p.get("broken") or p["id"] == pool_id:
+                continue
+            has = pool_id in self._included_pools(p)
+            want = p["id"] in parents
+            if has == want:
+                continue
+            rows = [dict(r, target=dict(r["target"])) for r in p["include"]]
+            if want:
+                row = next((r for r in rows if not r.get("only")), None)
+                if row is None:
+                    rows.append({"target": {"pool_id": [pool_id]}})
+                else:
+                    row["target"]["pool_id"] = [*row["target"].get("pool_id", []), pool_id]
+            else:
+                for r in rows:
+                    if pool_id in r["target"].get("pool_id", []):
+                        r["target"]["pool_id"] = [x for x in r["target"]["pool_id"] if x != pool_id]
+                        if not r["target"]["pool_id"]:
+                            del r["target"]["pool_id"]
+                rows = [r for r in rows if r["target"]]
+            p["include"] = rows
+            self._path(self.pools, p["id"]).write_text(self.dump(generator.normalize_pool(p)), encoding="utf-8")
+
+    def _rename_everywhere(self, old: str, new: str) -> None:
+        renamed = {old: new}
+        for p in self.list_pools(with_parents=False):
+            if not p.get("broken") and old in generator.pool_references(p):
+                self._path(self.pools, p["id"]).write_text(self.dump(generator.rename_pool_references(p, renamed)), encoding="utf-8")
+        for path in self.automations.glob("*.yaml"):
+            try:
+                d = generator.normalize(self._read(path))
+            except (OSError, ValueError, yaml.YAMLError):
+                continue
+            hit = False
+            for step in generator.walk_steps(d):
+                t = step.get("target")
+                if isinstance(t, dict) and old in t.get("pool_id", []):
+                    step["target"] = self._rename_pools(t, renamed)
+                    hit = True
+            if hit:
+                path.write_text(self.dump(d), encoding="utf-8")
 
     def delete(self, kind: str, item_id: str) -> list[str]:
         """Delete; refuses a pool that automations or other pools still use."""
@@ -154,8 +254,7 @@ class Store:
                 d = generator.normalize(self._read(path))
             except (OSError, ValueError, yaml.YAMLError):
                 continue
-            steps = d["triggers"] + d["conditions"] + d["actions"]
-            if any(pool_id in (s.get("target") or {}).get("pool_id", []) for s in steps):
+            if any(pool_id in (s.get("target") or {}).get("pool_id", []) for s in generator.walk_steps(d)):
                 users.append(d["name"])
         return users
 
@@ -201,7 +300,7 @@ class Store:
                 imported.append(f"pool {saved['name']}")
         for item in automations:
             d = generator.normalize(item)
-            for step in d["triggers"] + d["conditions"] + d["actions"]:
+            for step in generator.walk_steps(d):
                 if isinstance(step.get("target"), dict):
                     step["target"] = self._rename_pools(step["target"], renamed)
             d["id"] = self._free_id("automation", d["id"]) if self.exists("automation", d["id"]) else d["id"]
@@ -239,7 +338,7 @@ class Store:
     def _pools_used(self, d: dict, seen: set | None = None) -> list[str]:
         seen = seen if seen is not None else set()
         if "triggers" in d:
-            refs = [p for s in d.get("triggers", []) + d.get("conditions", []) + d.get("actions", []) for p in (s.get("target") or {}).get("pool_id", [])]
+            refs = [p for s in generator.walk_steps(d) for p in (s.get("target") or {}).get("pool_id", [])]
         else:
             refs = generator.pool_references(d)
         for pid in refs:
