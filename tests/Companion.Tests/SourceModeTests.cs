@@ -20,12 +20,12 @@ public class SourceModeTests
         get
         {
             var dir = new DirectoryInfo(AppContext.BaseDirectory);
-            while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "companion", "runtime")))
+            while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "custom_components", "companion", "runtime")))
             {
                 dir = dir.Parent;
             }
 
-            return Path.Combine(dir?.FullName ?? throw new DirectoryNotFoundException("companion/runtime not found"), "companion", "runtime");
+            return Path.Combine(dir?.FullName ?? throw new DirectoryNotFoundException("custom_components/companion/runtime not found"), "custom_components", "companion", "runtime");
         }
     }
 

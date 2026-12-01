@@ -1,32 +1,40 @@
-"""Turns an automation built in Companion (a dict, stored as YAML) into a NetDaemon C# app.
+"""Turns automations and pools made in Companion into NetDaemon C# (no Home Assistant imports here).
 
-The generated class derives from Companion.Runtime.CompanionAutomation (in the runtime synced from GitHub),
-so every trigger, condition and action is traced the same way.
+A *target* is what something applies to, in Home Assistant's target format plus pools:
 
-Automation format (all keys optional except name and at least one trigger and one action):
+    {entity_id: [...], device_id: [...], area_id: [...], floor_id: [...], label_id: [...], pool_id: [...]}
 
-    id: washer_done                  # letters, digits, _ ; derived from name when missing
-    name: Washer done
+Automation (stored as YAML in /config/companion/automations/<id>.yaml):
+
+    id: porch_light                  # lowercase letters, digits, _ ; from the name when missing
+    name: Porch light
     enabled: true
     dry_run: false
     triggers:
-      - {type: state, entity: binary_sensor.door, from: "off", to: "on", for: 0}
-      - {type: number, entity: sensor.washer_power, above: null, below: 3, for: 300}
+      - {type: state, target: {...}, from: "off", to: "on", for: 0}
+      - {type: number, target: {...}, above: null, below: 3, for: 300}
       - {type: time, at: "07:30"}
       - {type: interval, every: 600}
       - {type: startup}
     conditions:
-      - {type: state, entity: input_boolean.guests, states: ["on"]}
-      - {type: not_state, entity: person.alex, states: ["home"]}
-      - {type: number, entity: sensor.lux, above: null, below: 10}
+      - {type: state, target: {...}, match: any, states: ["on"]}     # match: any | all
+      - {type: not_state, target: {...}, match: all, states: ["home"]}
+      - {type: number, target: {...}, match: any, above: null, below: 10}
       - {type: time, after: "22:00", before: "07:00"}
       - {type: code, label: "Weekend", code: "DateTime.Now.DayOfWeek >= DayOfWeek.Saturday"}
     actions:
-      - {type: service, service: light.turn_on, targets: [light.porch], data: {brightness_pct: 40}}
+      - {type: service, service: light.turn_on, target: {...}, data: {brightness_pct: 40}}
       - {type: delay, seconds: 30}
       - {type: code, label: "Log it", code: "run.Trace.Note(null, \\"hello\\");"}
 
-Durations ("for", "every", "seconds") are in seconds.
+Pool (stored in /config/companion/pools/<id>.yaml): a named, reusable target, optionally only some domains.
+
+    id: downstairs_lights
+    name: Downstairs lights
+    target: {floor_id: [ground], pool_id: [porch]}
+    domains: [light]
+
+Durations ("for", "every", "seconds") are in seconds. A legacy "entity: x" or "targets: [x]" is accepted.
 """
 
 import math
@@ -35,12 +43,18 @@ import re
 ENTITY = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 SERVICE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 ID = re.compile(r"^[a-z0-9_]{1,60}$")
-TIME = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+DOMAIN = re.compile(r"^[a-z0-9_]+$")
+TIME = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$")
+TARGET_KEYS = ("entity_id", "device_id", "area_id", "floor_id", "label_id", "pool_id")
+CS_TARGET_ARGS = {"entity_id": "entities", "device_id": "devices", "area_id": "areas",
+                  "floor_id": "floors", "label_id": "labels", "pool_id": "pools"}
 
 TRIGGERS = ("state", "number", "time", "interval", "startup")
 CONDITIONS = ("state", "not_state", "number", "time", "code")
 ACTIONS = ("service", "delay", "code")
 
+
+# ---------------------------------------------------------------- C# literals
 
 def slug(name):
     s = re.sub(r"[^a-z0-9]+", "_", (name or "").lower()).strip("_")
@@ -106,37 +120,122 @@ def cs_string_array(values):
     return "new string[] { " + ", ".join(cs_string(v) for v in values) + " }"
 
 
-def seconds(value):
-    if value is None or value == "":
-        return None
-    v = float(value)
-    if not math.isfinite(v) or v < 0:
-        raise ValueError
-    return v
+def cs_target(target, domains=None):
+    t = normalize_target(target)
+    args = [f"{CS_TARGET_ARGS[k]}: {cs_string_array(t[k])}" for k in TARGET_KEYS if t[k]]
+    if domains:
+        args.append(f"domains: {cs_string_array(domains)}")
+    return "Target.Of(" + ", ".join(args) + ")"
 
+
+# ---------------------------------------------------------------- normalizing
 
 def as_list(value):
     if value is None or value == "":
         return []
     if isinstance(value, (list, tuple)):
-        return [str(v) for v in value if str(v) != ""]
+        return [str(v) for v in value if v is not None and str(v) != ""]
     return [str(value)]
 
 
+def normalize_target(target):
+    t = target if isinstance(target, dict) else {}
+    return {k: list(dict.fromkeys(as_list(t.get(k)))) for k in TARGET_KEYS}
+
+
+def target_is_empty(target):
+    return not any(normalize_target(target).values())
+
+
+def describe_target(target):
+    """Entity ids plus area:/device:/floor:/label:/pool: references, for the map."""
+    t = normalize_target(target)
+    out = list(t["entity_id"])
+    for key, prefix in (("area_id", "area"), ("device_id", "device"), ("floor_id", "floor"), ("label_id", "label"), ("pool_id", "pool")):
+        out.extend(f"{prefix}:{v}" for v in t[key])
+    return out
+
+
+def _step_target(step):
+    """Target of a step, accepting the older entity / targets fields."""
+    if isinstance(step.get("target"), dict):
+        t = normalize_target(step["target"])
+    else:
+        t = normalize_target({})
+    for legacy in as_list(step.get("entity")) + as_list(step.get("targets")):
+        if legacy not in t["entity_id"]:
+            t["entity_id"].append(legacy)
+    return t
+
+
+def seconds(value):
+    if value is None or value == "":
+        return None
+    if isinstance(value, dict):  # Home Assistant's duration selector
+        v = float(value.get("days", 0)) * 86400 + float(value.get("hours", 0)) * 3600 + \
+            float(value.get("minutes", 0)) * 60 + float(value.get("seconds", 0))
+    else:
+        v = float(value)
+    if not math.isfinite(v) or v < 0:
+        raise ValueError
+    return v
+
+
 def normalize(defn):
-    """Fill defaults; returns a new dict."""
+    """Fill defaults and move legacy fields into targets; returns a new dict."""
     d = dict(defn or {})
     d["name"] = str(d.get("name") or "").strip()
     d["id"] = str(d.get("id") or slug(d["name"]))
     d["enabled"] = bool(d.get("enabled", True))
     d["dry_run"] = bool(d.get("dry_run", False))
     for key in ("triggers", "conditions", "actions"):
-        d[key] = [dict(x) for x in (d.get(key) or []) if isinstance(x, dict)]
+        steps = []
+        for x in d.get(key) or []:
+            if not isinstance(x, dict):
+                continue
+            step = dict(x)
+            if key != "actions" or step.get("type") == "service":
+                if step.get("type") in ("state", "not_state", "number", "service"):
+                    step["target"] = {k: v for k, v in _step_target(step).items() if v}
+                    step.pop("entity", None)
+                    step.pop("targets", None)
+            if key == "conditions" and step.get("type") in ("state", "not_state", "number"):
+                step["match"] = "all" if step.get("match") == "all" else "any"
+            if step.get("type") == "service" and "action" in step and not step.get("service"):
+                step["service"] = step.pop("action")
+            steps.append(step)
+        d[key] = steps
     return d
 
 
-def validate(defn):
-    """A list of problems in plain language; empty when the automation can be generated."""
+def normalize_pool(defn):
+    d = dict(defn or {})
+    d["name"] = str(d.get("name") or "").strip()
+    d["id"] = str(d.get("id") or slug(d["name"]))
+    d["target"] = {k: v for k, v in normalize_target(d.get("target")).items() if v}
+    d["domains"] = as_list(d.get("domains"))
+    return d
+
+
+# ---------------------------------------------------------------- validation
+
+def _validate_target(where, target, errors, pools):
+    t = normalize_target(target)
+    if not any(t.values()):
+        errors.append(f"{where}: choose what it applies to (entities, areas, devices, labels or pools).")
+        return
+    for e in t["entity_id"]:
+        if not ENTITY.match(e):
+            errors.append(f"{where}: '{e}' is not an entity id (like light.porch).")
+    if pools is not None:
+        for p in t["pool_id"]:
+            if p not in pools:
+                errors.append(f"{where}: there is no pool '{p}'.")
+
+
+def validate(defn, pools=None):
+    """Problems in plain language; empty when the automation can be generated.
+    pools: the existing pool ids, to check references (None skips that check)."""
     d = normalize(defn)
     errors = []
     if not d["name"]:
@@ -147,10 +246,6 @@ def validate(defn):
         errors.append("Add at least one trigger under When.")
     if not d["actions"]:
         errors.append("Add at least one action under Then.")
-
-    def entity(where, value):
-        if not ENTITY.match(str(value or "")):
-            errors.append(f"{where}: choose an entity (like light.porch).")
 
     def number_range(where, item):
         try:
@@ -172,19 +267,17 @@ def validate(defn):
             if s is None or (required and s <= 0):
                 raise ValueError
         except (TypeError, ValueError):
-            errors.append(f"{where}: enter a duration of zero or more seconds.")
+            errors.append(f"{where}: enter a duration{' longer than zero' if required else ''}.")
 
     for i, t in enumerate(d["triggers"], 1):
         where = f"Trigger {i}"
         kind = t.get("type")
         if kind not in TRIGGERS:
             errors.append(f"{where}: unknown type '{kind}'.")
-        elif kind == "state":
-            entity(where, t.get("entity"))
-            duration(where, t.get("for"))
-        elif kind == "number":
-            entity(where, t.get("entity"))
-            number_range(where, t)
+        elif kind in ("state", "number"):
+            _validate_target(where, t.get("target"), errors, pools)
+            if kind == "number":
+                number_range(where, t)
             duration(where, t.get("for"))
         elif kind == "time":
             if not TIME.match(str(t.get("at") or "")):
@@ -197,13 +290,12 @@ def validate(defn):
         kind = c.get("type")
         if kind not in CONDITIONS:
             errors.append(f"{where}: unknown type '{kind}'.")
-        elif kind in ("state", "not_state"):
-            entity(where, c.get("entity"))
-            if not as_list(c.get("states")):
+        elif kind in ("state", "not_state", "number"):
+            _validate_target(where, c.get("target"), errors, pools)
+            if kind == "number":
+                number_range(where, c)
+            elif not as_list(c.get("states")):
                 errors.append(f"{where}: enter at least one state.")
-        elif kind == "number":
-            entity(where, c.get("entity"))
-            number_range(where, c)
         elif kind == "time":
             if not TIME.match(str(c.get("after") or "")) or not TIME.match(str(c.get("before") or "")):
                 errors.append(f"{where}: enter times like 22:00 and 07:00.")
@@ -218,9 +310,9 @@ def validate(defn):
             errors.append(f"{where}: unknown type '{kind}'.")
         elif kind == "service":
             if not SERVICE.match(str(a.get("service") or "")):
-                errors.append(f"{where}: choose a service (like light.turn_on).")
-            for target in as_list(a.get("targets")):
-                entity(where, target)
+                errors.append(f"{where}: choose an action (like light.turn_on).")
+            if not target_is_empty(a.get("target")):
+                _validate_target(where, a.get("target"), errors, pools)
             if a.get("data") not in (None, "") and not isinstance(a.get("data"), dict):
                 errors.append(f"{where}: data must be a list of name: value pairs.")
         elif kind == "delay":
@@ -231,12 +323,28 @@ def validate(defn):
     return errors
 
 
+def validate_pool(defn, pools=None):
+    d = normalize_pool(defn)
+    errors = []
+    if not d["name"]:
+        errors.append("Give the pool a name.")
+    if not ID.match(d["id"]):
+        errors.append("The id may only contain lowercase letters, digits and _.")
+    _validate_target("The pool", d["target"], errors, pools)
+    for dom in d["domains"]:
+        if not DOMAIN.match(dom):
+            errors.append(f"'{dom}' is not a domain (like light).")
+    return errors
+
+
+# ---------------------------------------------------------------- generation
+
 def class_name(automation_id):
     return "Automation_" + re.sub(r"[^A-Za-z0-9_]", "_", automation_id)
 
 
 def _time(value):
-    h, m = TIME.match(str(value)).groups()
+    h, m = TIME.match(str(value)).groups()[:2]
     return int(h), int(m)
 
 
@@ -259,8 +367,8 @@ def generate(defn, source_name=None):
     for t in d["triggers"]:
         kind = t["type"]
         if kind == "state":
-            reads.append(t["entity"])
-            args = [cs_string(t["entity"])]
+            reads.extend(describe_target(t["target"]))
+            args = [cs_target(t["target"])]
             if t.get("from") not in (None, ""):
                 args.append(f"from: {cs_string(t['from'])}")
             if t.get("to") not in (None, ""):
@@ -269,8 +377,8 @@ def generate(defn, source_name=None):
                 args.append(f"forTime: {_timespan(seconds(t['for']))}")
             triggers.append(f"WhenState({', '.join(args)});")
         elif kind == "number":
-            reads.append(t["entity"])
-            args = [cs_string(t["entity"]), f"above: {cs_nullable_number(t.get('above'))}", f"below: {cs_nullable_number(t.get('below'))}"]
+            reads.extend(describe_target(t["target"]))
+            args = [cs_target(t["target"]), f"above: {cs_nullable_number(t.get('above'))}", f"below: {cs_nullable_number(t.get('below'))}"]
             if seconds(t.get("for")):
                 args.append(f"forTime: {_timespan(seconds(t['for']))}")
             triggers.append(f"WhenNumber({', '.join(args)});")
@@ -286,13 +394,14 @@ def generate(defn, source_name=None):
     for i, c in enumerate(d["conditions"], 1):
         kind = c["type"]
         if kind in ("state", "not_state"):
-            reads.append(c["entity"])
+            reads.extend(describe_target(c["target"]))
             states = ", ".join(cs_string(s) for s in as_list(c["states"]))
             method = "StateIs" if kind == "state" else "StateIsNot"
-            conditions.append(f"run.{method}({cs_string(c['entity'])}, {states})")
+            conditions.append(f"run.{method}({cs_target(c['target'])}, all: {'true' if c['match'] == 'all' else 'false'}, {states})")
         elif kind == "number":
-            reads.append(c["entity"])
-            conditions.append(f"run.NumberIn({cs_string(c['entity'])}, above: {cs_nullable_number(c.get('above'))}, below: {cs_nullable_number(c.get('below'))})")
+            reads.extend(describe_target(c["target"]))
+            conditions.append(f"run.NumberIn({cs_target(c['target'])}, all: {'true' if c['match'] == 'all' else 'false'}, "
+                              f"above: {cs_nullable_number(c.get('above'))}, below: {cs_nullable_number(c.get('below'))})")
         elif kind == "time":
             ah, am = _time(c["after"])
             bh, bm = _time(c["before"])
@@ -305,17 +414,17 @@ def generate(defn, source_name=None):
     for i, a in enumerate(d["actions"], 1):
         kind = a["type"]
         if kind == "service":
-            targets = as_list(a.get("targets"))
-            writes.extend(targets)
+            target = a.get("target") or {}
+            writes.extend(describe_target(target))
             data = a.get("data") or {}
             data_cs = f", {cs_dictionary(data)}" if data else ""
-            actions.append(f"await run.Service({cs_string(a['service'])}, {cs_string_array(targets)}{data_cs});")
+            target_cs = "Target.Empty" if target_is_empty(target) else cs_target(target)
+            actions.append(f"await run.Service({cs_string(a['service'])}, {target_cs}{data_cs});")
         elif kind == "delay":
             actions.append(f"await run.Delay({_timespan(seconds(a['seconds']))});")
         elif kind == "code":
             label = re.sub(r"[\r\n]+", " ", str(a.get("label") or f"C# block {i}"))
-            body = _indent(a["code"], 4)
-            actions.append("// " + label + "\n{\n" + body + "\n}")
+            actions.append("// " + label + "\n{\n" + _indent(a["code"], 4) + "\n}")
 
     def unique(xs):
         return list(dict.fromkeys(xs))
@@ -354,6 +463,26 @@ public sealed class {cls} : CompanionAutomation
     protected override async Task Actions(AutomationRun run)
     {{
 {action_body}
+    }}
+}}
+"""
+
+
+def generate_pools(pools):
+    """C# that defines every pool (Pools.cs). pools: list of pool dicts."""
+    lines = []
+    for p in sorted((normalize_pool(x) for x in pools), key=lambda x: x["id"]):
+        lines.append(f"        pools[{cs_string(p['id'])}] = ({cs_string(p['name'])}, {cs_target(p['target'], p['domains'])});")
+    body = "\n".join(lines)
+    return f"""#nullable enable
+// Generated by Companion from companion/pools/*.yaml. Do not edit this file: change the pools in Companion.
+namespace Companion.Runtime;
+
+public static partial class Pools
+{{
+    static partial void Load(Dictionary<string, (string Name, Target Target)> pools)
+    {{
+{body}
     }}
 }}
 """

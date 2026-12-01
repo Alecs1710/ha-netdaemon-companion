@@ -1,0 +1,14 @@
+{
+  "domain": "companion",
+  "name": "Companion",
+  "codeowners": ["@Alecs1710"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "panel_custom", "websocket_api"],
+  "documentation": "https://github.com/Alecs1710/ha-netdaemon-companion",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/Alecs1710/ha-netdaemon-companion/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.4.0"
+}

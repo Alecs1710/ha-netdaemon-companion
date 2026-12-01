@@ -14,28 +14,30 @@ jobs:
           dotnet-version: "10.0.x"
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-      - name: Generator tests
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Generator and store tests
         run: |
           pip install pyyaml
-          python -m unittest discover -s companion/tests -v
-      - name: Generate the sample automations
-        run: python companion/tests/generate_samples.py "$RUNNER_TEMP/generated"
+          python -m unittest discover -s tests/generator -v
+      - name: Panel script parses
+        run: node --check custom_components/companion/frontend/companion-panel.js
+      - name: Generate the sample automations and pools
+        run: python tests/generator/generate_samples.py "$RUNNER_TEMP/generated"
       # Runtime tests, plus a compile of the runtime and the generated samples the way NetDaemon does it.
       - name: Runtime tests
         env:
           COMPANION_GENERATED: ${{ runner.temp }}/generated
         run: dotnet test ha-netdaemon-companion.slnx
 
-  companion-addon:
+  hacs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check the start script and web server
-        run: |
-          bash -n companion/run.sh
-          python3 -m py_compile companion/app/server.py companion/app/generator.py
-      - name: Build the Companion add-on image (amd64)
-        run: |
-          base=$(sed -n 's/^ *amd64: *//p' companion/build.yaml)
-          docker build --build-arg BUILD_FROM="$base" companion
+      - name: HACS validation
+        uses: hacs/action@main
+        with:
+          category: integration
+          ignore: brands topics description

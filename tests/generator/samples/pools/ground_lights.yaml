@@ -1,0 +1,4 @@
+id: ground_lights
+name: Ground floor lights
+target: {floor_id: [ground], entity_id: [light.porch]}
+domains: [light]

@@ -1,6 +1,6 @@
 <!--
-  Local build of the Companion runtime (../companion/runtime), for editors and tests only.
-  It is NOT deployed from here: the Companion add-on copies the runtime into NetDaemon's folder.
+  Local build of the Companion runtime (../custom_components/companion/runtime), for editors and tests only.
+  It is NOT deployed from here: the Companion integration copies the runtime into NetDaemon's folder.
   Keep the NetDaemon versions equal to the NetDaemon add-on version you run.
 -->
 <Project Sdk="Microsoft.NET.Sdk">
@@ -15,7 +15,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="../companion/runtime/**/*.cs" />
+    <Compile Include="../custom_components/companion/runtime/**/*.cs" />
   </ItemGroup>
 
   <ItemGroup>

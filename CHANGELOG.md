@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+- **Companion is now a Home Assistant integration (installed through HACS)** with a panel in the sidebar, built from Home Assistant's own controls: the same target, action, state, time and duration pickers as Home Assistant's automation editor, following your theme. The Companion add-on is no longer needed.
+- **Pools:** reusable groups of entities, areas, devices, floors, labels and other pools, optionally only some kinds (e.g. only lights). They stay up to date (a new light in an area is in the pool right away) and work in triggers, conditions ("any of" / "all of"), actions and C# (`Pools.Entities("id")`).
+- Triggers, conditions and actions take targets: areas, devices, floors, labels and pools, not only entities. An action on an area or pool only reaches entities of its own kind, like in Home Assistant.
+- Export includes the pools an automation uses; import reuses identical pools and renames different ones.
+- "Point NetDaemon here" always works now (the integration has Home Assistant's own permissions).
+- Your automations from 0.3 keep working: same folder, and the old entity fields are read as targets.
+
 ## 0.3.0
 
 - **Build automations in Companion.** When (state change, number above/below, "stays for", time of day, interval, start-up), Only if (state, number, time window, C# expression), Then (any Home Assistant service with targets and data, wait, C# code). Entity and service pickers come from your Home Assistant.

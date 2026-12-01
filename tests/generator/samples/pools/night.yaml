@@ -1,0 +1,3 @@
+id: night
+name: 'Night "everything"'
+target: {pool_id: [ground_lights, night], label_id: [night], area_id: [bedroom], device_id: [abc123]}

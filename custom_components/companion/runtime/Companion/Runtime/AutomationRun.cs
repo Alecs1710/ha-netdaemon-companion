@@ -30,10 +30,42 @@ public sealed class AutomationRun
     /// <summary>Current state of an entity as a number, or null.</summary>
     public double? Number(string entityId) => ParseNumber(_home.State(entityId));
 
+    /// <summary>Entity ids in a pool right now, for C# blocks.</summary>
+    public IReadOnlyList<string> Pool(string poolId) => TargetResolver.Resolve(Target.Of(pools: [poolId]), _home);
+
+    /// <summary>Entity ids a target covers right now.</summary>
+    public IReadOnlyList<string> Resolve(Target target) => TargetResolver.Resolve(target, _home);
+
     // ---- Conditions: each records what it saw and whether it passed ----
 
     /// <summary>True when every condition passed. All of them are evaluated (and traced) first.</summary>
     public bool All(params bool[] results) => results.All(r => r);
+
+    /// <summary>Whether any (or all) entities of a target are in one of the states.</summary>
+    public bool StateIs(Target target, bool all, params string[] states) => Match(target, all, $"is {Join(states)}", s => states.Contains(s));
+
+    /// <summary>Whether any (or all) entities of a target are in none of the states.</summary>
+    public bool StateIsNot(Target target, bool all, params string[] states) => Match(target, all, $"is not {Join(states)}", s => !states.Contains(s));
+
+    /// <summary>Whether any (or all) entities of a target are numbers in the range.</summary>
+    public bool NumberIn(Target target, bool all, double? above = null, double? below = null) =>
+        Match(target, all, $"is {CompanionAutomation.DescribeRange(above, below)}",
+            s => ParseNumber(s) is { } x && (above is null || x > above) && (below is null || x < below));
+
+    private bool Match(Target target, bool all, string what, Func<string?, bool> test)
+    {
+        var ids = TargetResolver.Resolve(target, _home);
+        var hits = ids.Where(id => test(_home.State(id))).ToList();
+        var ok = ids.Count > 0 && (all ? hits.Count == ids.Count : hits.Count > 0);
+        var scope = $"{(all ? "all of" : "any of")} {target}";
+        var detail = ids.Count == 0 ? "covers no entities"
+            : all ? (ok ? $"all {ids.Count} {what}" : $"{ids.Count - hits.Count} of {ids.Count} not: {string.Join(", ", ids.Except(hits).Take(5).Select(id => $"{id} {Show(_home.State(id))}"))}")
+            : (ok ? $"{string.Join(", ", hits.Take(5))} {what}" : $"none of {ids.Count} {what}");
+        Trace.Condition($"{scope}: {detail}", ok);
+        return ok;
+    }
+
+    private static string Join(string[] states) => string.Join(" or ", states.Select(Show));
 
     public bool StateIs(string entityId, params string[] states)
     {
@@ -91,8 +123,15 @@ public sealed class AutomationRun
 
     // ---- Actions ----
 
-    /// <summary>Call a Home Assistant service, e.g. "light.turn_on", on the targets, with data.</summary>
-    public Task Service(string service, string[] targets, IReadOnlyDictionary<string, object?>? data = null)
+    /// <summary>Call a Home Assistant service, e.g. "light.turn_on", on entity ids, with data.</summary>
+    public Task Service(string service, string[] targets, IReadOnlyDictionary<string, object?>? data = null) =>
+        Service(service, Target.Of(entities: targets), data);
+
+    /// <summary>
+    /// Call a service on everything a target covers. When some of those entities belong to the service's
+    /// domain (light.turn_on on an area), only those are used, like Home Assistant does.
+    /// </summary>
+    public Task Service(string service, Target target, IReadOnlyDictionary<string, object?>? data = null)
     {
         var dot = service.IndexOf('.', StringComparison.Ordinal);
         if (dot <= 0 || dot == service.Length - 1)
@@ -100,12 +139,27 @@ public sealed class AutomationRun
             throw new ArgumentException($"'{service}' is not a service like light.turn_on", nameof(service));
         }
 
+        var domain = service[..dot];
+        var ids = target.IsEmpty ? [] : TargetResolver.Resolve(target, _home);
+        var forDomain = ids.Where(id => TargetResolver.DomainOf(id) == domain).ToList();
+        var entityIds = domain == "homeassistant" || forDomain.Count == 0 ? ids.ToList() : forDomain;
+
         var inputs = data?.ToDictionary(kv => kv.Key, kv => Convert.ToString(kv.Value, CultureInfo.InvariantCulture));
         var detail = inputs is { Count: > 0 } ? string.Join(", ", inputs.Select(kv => $"{kv.Key}: {kv.Value}")) : "no data";
-        Trace.Action(null, targets.Length > 0 ? string.Join(", ", targets) : "(no target)", service, detail, DryRun, inputs);
+        var targetText = target.IsEmpty ? "(no target)"
+            : entityIds.Count == 0 ? $"{target} (no entities right now)"
+            : target.Entities.Count == entityIds.Count && target.Areas.Count + target.Devices.Count + target.Floors.Count + target.Labels.Count + target.Pools.Count == 0
+                ? string.Join(", ", entityIds)
+                : $"{string.Join(", ", entityIds)} (from {target})";
+        Trace.Action(null, targetText, service, detail, DryRun, inputs);
+        if (!target.IsEmpty && entityIds.Count == 0)
+        {
+            return Task.CompletedTask; // nothing to act on: e.g. an empty area
+        }
+
         if (!DryRun)
         {
-            _home.CallService(service[..dot], service[(dot + 1)..], targets, data);
+            _home.CallService(domain, service[(dot + 1)..], entityIds, data);
         }
 
         return Task.CompletedTask;

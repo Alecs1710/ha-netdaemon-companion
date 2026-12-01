@@ -1,68 +1,87 @@
-# ha-netdaemon-companion
+# Companion
 
-**Companion** is a Home Assistant add-on for building **NetDaemon** automations in the browser and seeing
-exactly what they do and why.
+A Home Assistant integration for building **NetDaemon** automations in Home Assistant itself, with Home
+Assistant's own controls, and for seeing exactly what they did and why.
 
-- **Build:** *When* → *Only if* → *Then*, with pickers for your entities and services, plus C# where you
-  need it.
-- **Run:** Companion turns each automation into NetDaemon C# and the official NetDaemon add-on runs it.
+- **Build:** *When* → *And if* → *Then do*, using the same target, action, state, time and duration
+  pickers as Home Assistant's automation editor, plus C# where you need it. It follows your theme.
+- **Pools:** reusable groups of entities, areas, devices, floors, labels and other pools, optionally
+  only some kinds (e.g. only lights). They stay up to date, and work in triggers, conditions, actions and C#.
+- **Run:** Companion turns everything into NetDaemon C#, and the official NetDaemon add-on runs it.
 - **Understand:** every run is traced. You see which trigger fired, what each condition saw, and what was done.
 
-It ships no automations of its own. Yours are files in Home Assistant that you can export and import.
+It ships no automations of its own. Yours are YAML files in `/config/companion` that you can export and
+import.
 
 ## Install
 
-1. **Add two repositories.** Go to Settings → Add-ons → Add-on store → ⋮ → Repositories and add:
-   - `https://github.com/net-daemon/homeassistant-addon`
-   - `https://github.com/Alecs1710/ha-netdaemon-companion`
-2. **Install NetDaemon V6 (.NET 10)** and start it.
-3. **Install Companion** and start it. Open it with **Open Web UI** or from the sidebar.
-4. If Companion says NetDaemon is not using its folder, click **Point NetDaemon here**. If Home Assistant
-   doesn't allow that, set NetDaemon's `app_config_folder` to `/config/companion/netdaemon` and leave
-   `app_assembly` empty.
+1. **NetDaemon:** Settings → Add-ons → Add-on store → ⋮ → Repositories → add
+   `https://github.com/net-daemon/homeassistant-addon`, then install and start **NetDaemon V6 (.NET 10)**.
+2. **Companion, through HACS:** HACS → ⋮ → Custom repositories → add
+   `https://github.com/Alecs1710/ha-netdaemon-companion` as type **Integration** → download **Companion**
+   → restart Home Assistant.
+3. **Add the integration:** Settings → Devices & services → Add integration → **Companion**.
+   **Companion** appears in the sidebar.
+4. Open it. If it says NetDaemon is not using its folder, click **Point NetDaemon here**.
+
+**Upgrading from the Companion add-on (0.3):** your automations stay where they are
+(`/config/companion/automations`) and keep working. After the integration runs, uninstall the
+Companion add-on and remove this repository from the add-on store's repositories.
 
 ## Using it
 
 - **Automations:** create, edit, enable or disable, and delete automations. New ones start in **dry run**:
   they show in the Timeline what they would do without doing it. Untick it when you trust them.
+  - Triggers: state change (from/to, "stays for"), number above/below, time of day, repeat, NetDaemon start.
+  - Conditions: state, number (any of / all of), time window, C# expression.
+  - Actions: any Home Assistant action, wait, C# code.
   - **Preview code** shows the generated NetDaemon C#.
-  - **Export** downloads the `.yaml` file; **Import** loads one.
-- **Timeline:** every run, grouped: the trigger, each condition (met or not, with the actual value), and
-  each action. Filter by automation and search by entity.
-- **Map:** which automation reads or changes which entity, with **conflicts** (two automations changing
-  the same entity) highlighted.
-- **Status:** versions, NetDaemon's settings and log, **Redeploy now** and **Restart NetDaemon**.
+- **Pools:** a pool can contain entities, areas, devices, floors, labels and other pools, optionally
+  limited to some kinds. The editor shows what is in it right now.
+  - Use pools in any target field.
+  - An action on a pool only reaches entities of its own kind: `light.turn_off` on a pool only turns off
+    its lights.
+  - In C#, use `Pools.Entities("id")` or `run.Pool("id")`.
+- **Export / Import:** a `.yaml` file per automation or pool. An automation's export includes the pools
+  it uses. Import reuses identical pools and renames different ones.
+- **Timeline:** every run, grouped: the trigger, each condition (met or not, with the actual values), and
+  each action. Filter by automation and search.
+- **Map:** which automation reads or changes what, with **conflicts** (two automations changing the same
+  entity) highlighted.
+- **Status:** versions, the last deploy, NetDaemon's settings and log, **Redeploy now** and
+  **Restart NetDaemon**.
 
 ### What lives where (in `/config/companion`)
 
 | Path | What |
 |---|---|
-| `automations/*.yaml` | Your automations: the source. Made in the editor; export and import these. |
-| `netdaemon/runtime/` | The C# runtime that ships with Companion, copied here on start. |
-| `netdaemon/automations/*.cs` | Generated from the `.yaml` files. Don't edit them. |
+| `automations/*.yaml`, `pools/*.yaml` | Your automations and pools: the source. Export and import these. |
+| `netdaemon/runtime/` | The C# runtime shipped with Companion, copied here on start. |
+| `netdaemon/automations/*.cs`, `Pools.cs` | Generated from the YAML. Don't edit them. |
 | `traces/*.jsonl`, `manifest.json` | What ran and why (kept 14 days), and the map. |
 
 NetDaemon compiles all automations together. If a **C# block** has a mistake, none of them run until it's
-fixed. Companion shows the compiler error at the top of the page.
+fixed. Companion shows the compiler error at the top of the panel.
 
 ## Repository layout
 
 | Path | What |
 |---|---|
-| `companion/` | The add-on: `config.yaml`, `Dockerfile`, `run.sh` |
-| `companion/app/` | Web UI and server (`server.py`), and the generator from `.yaml` to C# (`generator.py`) |
-| `companion/runtime/` | C# runtime: `Companion.Runtime` (triggers, conditions, actions) and `Companion.Tracing` |
-| `companion/tests/` | Generator tests and sample automations |
-| `tests/Companion.Tests/` | Runtime and tracing tests, plus a compile of the runtime and generated samples the way NetDaemon does it |
+| `custom_components/companion/` | The integration: setup, websocket API (`__init__.py`), files and deploys (`store.py`), NetDaemon via the Supervisor (`supervisor.py`), YAML → C# (`generator.py`) |
+| `custom_components/companion/frontend/` | The sidebar panel (`companion-panel.js`), using Home Assistant's own elements |
+| `custom_components/companion/runtime/` | C# runtime: `Companion.Runtime` (triggers, conditions, actions, targets, pools) and `Companion.Tracing` |
+| `tests/generator/` | Python tests for the generator and store, sample automations and pools |
+| `tests/Companion.Tests/` | Runtime, pool and tracing tests, plus a compile of the runtime and generated samples the way NetDaemon does it |
 | `dev/Automations.csproj` | Builds the runtime locally against the NetDaemon packages |
 
 ## Develop
 
-Requires the .NET 10 SDK and Python 3 with PyYAML.
+Requires the .NET 10 SDK, Python 3 with PyYAML, and Node.js.
 
 ```bash
-python3 -m unittest discover -s companion/tests
-python3 companion/tests/generate_samples.py /tmp/generated
+python3 -m unittest discover -s tests/generator
+node --check custom_components/companion/frontend/companion-panel.js
+python3 tests/generator/generate_samples.py /tmp/generated
 COMPANION_GENERATED=/tmp/generated dotnet test ha-netdaemon-companion.slnx
 ```
 
@@ -71,7 +90,7 @@ Dependabot opens a pull request when a new one is out.
 
 ## Releasing
 
-1. Set `version` in `companion/config.yaml`, e.g. `0.4.0`, and add an entry to `companion/CHANGELOG.md`.
-2. Push to `main`. Home Assistant offers the update.
-3. Optionally, publish a GitHub release with the same number (Releases → Draft a new release, tag
-   `0.4.0`). The Release workflow tests it and writes the notes.
+1. Set `version` in `custom_components/companion/manifest.json`, e.g. `0.5.0`, and add an entry to
+   `CHANGELOG.md`.
+2. Push to `main`, then publish a GitHub release with the same number (Releases → Draft a new release,
+   tag `0.5.0`). The Release workflow tests it and writes the notes, and HACS offers the update.

@@ -12,7 +12,16 @@ internal sealed class FakeHome : IHome
     private readonly Subject<StateChangeInfo> _changes = new();
 
     public List<string> Calls { get; } = [];
+    public List<EntityInfo> Registry { get; } = [];
     public IObservable<StateChangeInfo> StateChanges => _changes;
+
+    public IReadOnlyList<EntityInfo> AllEntities() => Registry.ToList();
+
+    public FakeHome Add(string id, string? area = null, string? device = null, string? floor = null, params string[] labels)
+    {
+        Registry.Add(new EntityInfo(id, area, device, floor, labels));
+        return this;
+    }
 
     public string? State(string entityId) => _states.GetValueOrDefault(entityId);
 
@@ -43,6 +52,7 @@ internal sealed class TestAutomation : CompanionAutomation
     }
 
     public void State(string e, string? from = null, string? to = null, TimeSpan? forTime = null) => WhenState(e, from, to, forTime);
+    public void StateOf(Target t, string? from = null, string? to = null, TimeSpan? forTime = null) => WhenState(t, from, to, forTime);
     public void Number(string e, double? above = null, double? below = null, TimeSpan? forTime = null) => WhenNumber(e, above, below, forTime);
     public void Time(int h, int m) => AtTime(h, m);
     public void Interval(TimeSpan t) => Every(t);
@@ -250,7 +260,7 @@ public class RuntimeTests
         _home.Set("binary_sensor.door", "off");
         _home.Set("binary_sensor.door", "on");
 
-        Assert.Equal(["light.turn_on light.porch,light.hall brightness_pct=40"], _home.Calls);
+        Assert.Equal(["light.turn_on light.hall,light.porch brightness_pct=40"], _home.Calls);
         Assert.Equal("40", _sink.Records.Single(r => r.Kind == TraceKind.Action).Inputs!["brightness_pct"]);
     }
 }

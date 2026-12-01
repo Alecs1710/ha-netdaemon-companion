@@ -1,0 +1,142 @@
+#nullable enable
+namespace Companion.Runtime;
+
+/// <summary>
+/// What a trigger, condition or action applies to: entities, areas, devices, floors, labels and pools,
+/// like Home Assistant's target picker, optionally narrowed to some domains (e.g. only "light").
+/// Resolved live, so a light added to an area is included without regenerating anything.
+/// </summary>
+public sealed record Target(
+    IReadOnlyList<string> Entities,
+    IReadOnlyList<string> Areas,
+    IReadOnlyList<string> Devices,
+    IReadOnlyList<string> Floors,
+    IReadOnlyList<string> Labels,
+    IReadOnlyList<string> Pools,
+    IReadOnlyList<string> Domains)
+{
+    public static readonly Target Empty = new([], [], [], [], [], [], []);
+
+    public static Target Of(
+        string[]? entities = null, string[]? areas = null, string[]? devices = null, string[]? floors = null,
+        string[]? labels = null, string[]? pools = null, string[]? domains = null) =>
+        new(entities ?? [], areas ?? [], devices ?? [], floors ?? [], labels ?? [], pools ?? [], domains ?? []);
+
+    public static Target Entity(string entityId) => Of(entities: [entityId]);
+
+    public bool IsEmpty => Entities.Count + Areas.Count + Devices.Count + Floors.Count + Labels.Count + Pools.Count == 0;
+
+    /// <summary>Short text for traces and the map, e.g. "light.porch, area:salon, pool:downstairs".</summary>
+    public IEnumerable<string> Describe() =>
+        Entities
+            .Concat(Areas.Select(a => "area:" + a))
+            .Concat(Devices.Select(d => "device:" + d))
+            .Concat(Floors.Select(f => "floor:" + f))
+            .Concat(Labels.Select(l => "label:" + l))
+            .Concat(Pools.Select(p => "pool:" + p))
+            .Concat(Domains.Count > 0 ? ["only " + string.Join("/", Domains)] : []);
+
+    public override string ToString() => string.Join(", ", Describe());
+}
+
+/// <summary>An entity with where it belongs, for resolving targets.</summary>
+public sealed record EntityInfo(string Id, string? Area, string? Device, string? Floor, IReadOnlyList<string> Labels)
+{
+    public string Domain => Id[..Math.Max(0, Id.IndexOf('.', StringComparison.Ordinal))];
+}
+
+/// <summary>
+/// Your pools: named, reusable targets that can contain entities, areas, devices, floors, labels and other
+/// pools. Companion generates their definitions into <c>Pools.cs</c> next to your automations.
+/// </summary>
+public static partial class Pools
+{
+    private static readonly Lock Gate = new();
+    private static Dictionary<string, (string Name, Target Target)>? _definitions;
+    private static IHome? _home;
+
+    /// <summary>All defined pools by id.</summary>
+    public static IReadOnlyDictionary<string, (string Name, Target Target)> Definitions
+    {
+        get
+        {
+            lock (Gate)
+            {
+                if (_definitions is null)
+                {
+                    _definitions = new Dictionary<string, (string, Target)>(StringComparer.Ordinal);
+                    Load(_definitions);
+                }
+
+                return _definitions;
+            }
+        }
+    }
+
+    /// <summary>Entity ids in a pool right now, for C# blocks: <c>Pools.Entities("downstairs_lights")</c>.</summary>
+    public static IReadOnlyList<string> Entities(string poolId)
+    {
+        var home = _home ?? throw new InvalidOperationException("Pools are available once an automation has started.");
+        return TargetResolver.Resolve(Target.Of(pools: [poolId]), home);
+    }
+
+    internal static void Use(IHome home) => _home ??= home;
+
+    /// <summary>For tests: replace the definitions.</summary>
+    public static void Define(IEnumerable<(string Id, string Name, Target Target)> pools)
+    {
+        lock (Gate)
+        {
+            _definitions = pools.ToDictionary(p => p.Id, p => (p.Name, p.Target), StringComparer.Ordinal);
+        }
+    }
+
+    /// <summary>Implemented by the generated Pools.cs; without pools it does nothing.</summary>
+    static partial void Load(Dictionary<string, (string Name, Target Target)> pools);
+}
+
+/// <summary>Turns a target into the entity ids it covers right now.</summary>
+public static class TargetResolver
+{
+    public static IReadOnlyList<string> Resolve(Target target, IHome home)
+    {
+        var all = home.AllEntities();
+        var result = new SortedSet<string>(StringComparer.Ordinal);
+        Collect(target, all, result, new HashSet<string>(StringComparer.Ordinal));
+        return result.ToList();
+    }
+
+    private static void Collect(Target target, IReadOnlyList<EntityInfo> all, SortedSet<string> into, HashSet<string> visitedPools)
+    {
+        var found = new SortedSet<string>(target.Entities, StringComparer.Ordinal);
+        foreach (var e in all)
+        {
+            if ((e.Area is { } a && target.Areas.Contains(a))
+                || (e.Device is { } d && target.Devices.Contains(d))
+                || (e.Floor is { } f && target.Floors.Contains(f))
+                || e.Labels.Any(target.Labels.Contains))
+            {
+                found.Add(e.Id);
+            }
+        }
+
+        foreach (var poolId in target.Pools)
+        {
+            // A pool that contains itself (directly or through others) is only counted once.
+            if (visitedPools.Add(poolId) && Pools.Definitions.TryGetValue(poolId, out var pool))
+            {
+                Collect(pool.Target, all, found, visitedPools);
+            }
+        }
+
+        foreach (var id in found)
+        {
+            if (target.Domains.Count == 0 || target.Domains.Contains(DomainOf(id)))
+            {
+                into.Add(id);
+            }
+        }
+    }
+
+    internal static string DomainOf(string entityId) => entityId[..Math.Max(0, entityId.IndexOf('.', StringComparison.Ordinal))];
+}

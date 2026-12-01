@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Companion",
+        "description": "Adds the Companion panel to the sidebar: build NetDaemon automations and pools, and see what they do and why. Needs the NetDaemon V6 add-on."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Companion is already set up."
+    }
+  }
+}

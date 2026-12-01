@@ -1,0 +1,9 @@
+name: Lights off when everyone leaves
+triggers:
+  - {type: state, target: {pool_id: [night], area_id: [hall]}, to: "off", for: {hours: 0, minutes: 10, seconds: 0}}
+conditions:
+  - {type: state, target: {pool_id: [ground_lights]}, match: any, states: ["on"]}
+  - {type: number, target: {area_id: [salon]}, match: all, above: 15}
+actions:
+  - {type: service, service: light.turn_off, target: {pool_id: [ground_lights], area_id: [kitchen]}, data: {transition: 3}}
+  - {type: code, code: 'foreach (var id in Pools.Entities("night")) run.Trace.Note(null, id);'}

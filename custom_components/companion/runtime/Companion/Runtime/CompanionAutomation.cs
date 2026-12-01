@@ -32,6 +32,7 @@ public abstract class CompanionAutomation : IDisposable
         Name = name;
         DryRun = dryRun;
         Tracer = (hub ?? TraceHub.Default).For(name, log);
+        Pools.Use(home);
     }
 
     public string Name { get; }
@@ -63,15 +64,23 @@ public abstract class CompanionAutomation : IDisposable
     /// once it has stayed in the new state for <paramref name="forTime"/>. Changes to or from
     /// "unavailable"/"unknown" are ignored unless <paramref name="from"/> or <paramref name="to"/> name them.
     /// </summary>
-    protected void WhenState(string entity, string? from = null, string? to = null, TimeSpan? forTime = null)
+    protected void WhenState(string entity, string? from = null, string? to = null, TimeSpan? forTime = null) =>
+        WhenState(Target.Entity(entity), from, to, forTime);
+
+    /// <summary>Like <see cref="WhenState(string, string?, string?, TimeSpan?)"/> for any entity in a target (each has its own timer).</summary>
+    protected void WhenState(Target target, string? from = null, string? to = null, TimeSpan? forTime = null)
     {
-        IDisposable? pending = null;
+        var pendings = new Dictionary<string, IDisposable>(StringComparer.Ordinal);
         Subscribe(Home.StateChanges
-            .Where(c => c.EntityId == entity && c.Old != c.New)
+            .Where(c => c.Old != c.New && Covers(target, c.EntityId))
             .Subscribe(c =>
             {
-                pending?.Dispose();
-                pending = null;
+                var entity = c.EntityId;
+                if (pendings.Remove(entity, out var old))
+                {
+                    old.Dispose();
+                }
+
                 var involvesMissing = IsMissing(c.Old) || IsMissing(c.New);
                 var namesMissing = (from is not null && IsMissing(from)) || (to is not null && IsMissing(to));
                 if (involvesMissing && !namesMissing)
@@ -87,7 +96,11 @@ public abstract class CompanionAutomation : IDisposable
                 var what = $"{entity}: {c.Old ?? "?"} → {c.New ?? "?"}";
                 if (forTime is { } wait)
                 {
-                    pending = Scheduler.Schedule(wait, () => Fire($"{what} for {Describe(wait)}"));
+                    pendings[entity] = Scheduler.Schedule(wait, () =>
+                    {
+                        pendings.Remove(entity);
+                        Fire($"{what} for {Describe(wait)}");
+                    });
                 }
                 else
                 {
@@ -100,21 +113,29 @@ public abstract class CompanionAutomation : IDisposable
     /// Fires when a numeric entity enters the range (above <paramref name="above"/> and/or below
     /// <paramref name="below"/>), optionally only once it has stayed there for <paramref name="forTime"/>.
     /// </summary>
-    protected void WhenNumber(string entity, double? above = null, double? below = null, TimeSpan? forTime = null)
+    protected void WhenNumber(string entity, double? above = null, double? below = null, TimeSpan? forTime = null) =>
+        WhenNumber(Target.Entity(entity), above, below, forTime);
+
+    /// <summary>Like <see cref="WhenNumber(string, double?, double?, TimeSpan?)"/> for any entity in a target.</summary>
+    protected void WhenNumber(Target target, double? above = null, double? below = null, TimeSpan? forTime = null)
     {
         bool InRange(string? state) =>
             AutomationRun.ParseNumber(state) is { } v && (above is null || v > above) && (below is null || v < below);
 
         var range = DescribeRange(above, below);
-        IDisposable? pending = null;
+        var pendings = new Dictionary<string, IDisposable>(StringComparer.Ordinal);
         Subscribe(Home.StateChanges
-            .Where(c => c.EntityId == entity && c.Old != c.New)
+            .Where(c => c.Old != c.New && Covers(target, c.EntityId))
             .Subscribe(c =>
             {
+                var entity = c.EntityId;
                 if (!InRange(c.New))
                 {
-                    pending?.Dispose();
-                    pending = null;
+                    if (pendings.Remove(entity, out var old))
+                    {
+                        old.Dispose();
+                    }
+
                     return;
                 }
 
@@ -126,7 +147,11 @@ public abstract class CompanionAutomation : IDisposable
                 var what = $"{entity} = {c.New} ({range})";
                 if (forTime is { } wait)
                 {
-                    pending = Scheduler.Schedule(wait, () => Fire($"{what} for {Describe(wait)}"));
+                    pendings[entity] = Scheduler.Schedule(wait, () =>
+                    {
+                        pendings.Remove(entity);
+                        Fire($"{what} for {Describe(wait)}");
+                    });
                 }
                 else
                 {
@@ -242,6 +267,22 @@ public abstract class CompanionAutomation : IDisposable
 
             _subscriptions.Add(subscription);
         }
+    }
+
+    /// <summary>Whether a target covers an entity; plain entity lists are checked without the registry.</summary>
+    private bool Covers(Target target, string entityId)
+    {
+        if (target.Entities.Contains(entityId) && (target.Domains.Count == 0 || target.Domains.Contains(TargetResolver.DomainOf(entityId))))
+        {
+            return true;
+        }
+
+        if (target.Areas.Count + target.Devices.Count + target.Floors.Count + target.Labels.Count + target.Pools.Count == 0)
+        {
+            return false;
+        }
+
+        return TargetResolver.Resolve(target, Home).Contains(entityId);
     }
 
     private static bool IsMissing(string? state) => state is null || Missing.Contains(state, StringComparer.OrdinalIgnoreCase);

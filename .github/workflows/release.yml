@@ -1,7 +1,7 @@
 name: Release
 
 # Runs when a tag like 0.2.0 or v0.2.0 appears: pushed with git, or created by "Draft a new release" on GitHub.
-# It tests that version and writes the release notes. Home Assistant offers the update from companion/config.yaml.
+# It tests that version and writes the release notes. HACS offers the update.
 on:
   push:
     tags: ["v[0-9]*.[0-9]*.[0-9]*", "[0-9]*.[0-9]*.[0-9]*"]
@@ -19,18 +19,18 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
-      - name: Tag matches the Companion add-on version
+      - name: Tag matches the integration version
         run: |
           tag="${GITHUB_REF_NAME#v}"
-          addon=$(sed -n 's/^version: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' companion/config.yaml)
-          if [ "$tag" != "$addon" ]; then
-            echo "Tag ${GITHUB_REF_NAME} does not match version \"$addon\" in companion/config.yaml"; exit 1
+          version=$(python3 -c "import json; print(json.load(open('custom_components/companion/manifest.json'))['version'])")
+          if [ "$tag" != "$version" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match version $version in custom_components/companion/manifest.json"; exit 1
           fi
       - name: Test
         run: |
           pip install pyyaml
-          python3 -m unittest discover -s companion/tests
-          python3 companion/tests/generate_samples.py "$RUNNER_TEMP/generated"
+          python3 -m unittest discover -s tests/generator
+          python3 tests/generator/generate_samples.py "$RUNNER_TEMP/generated"
           COMPANION_GENERATED="$RUNNER_TEMP/generated" dotnet test ha-netdaemon-companion.slnx
       - name: Publish the release
         env:
