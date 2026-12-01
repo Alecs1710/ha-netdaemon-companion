@@ -1,10 +1,11 @@
 name: Release
 
-# Runs when a tag like 0.2.0 or v0.2.0 appears: pushed with git, or created by "Draft a new release" on GitHub.
-# It tests that version and writes the release notes. HACS offers the update.
+# Publishes a release automatically when custom_components/companion/manifest.json on main has a version
+# that has no release yet. HACS then offers it as an update. Nothing to do by hand.
 on:
   push:
-    tags: ["v[0-9]*.[0-9]*.[0-9]*", "[0-9]*.[0-9]*.[0-9]*"]
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -16,32 +17,36 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Version from the manifest
+        id: version
+        run: |
+          version=$(python3 -c "import json; print(json.load(open('custom_components/companion/manifest.json'))['version'])")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/$version" >/dev/null || git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "Release $version already exists; nothing to do."
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-dotnet@v4
+        if: steps.version.outputs.new == 'true'
         with:
           dotnet-version: "10.0.x"
-      - name: Tag matches the integration version
-        run: |
-          tag="${GITHUB_REF_NAME#v}"
-          version=$(python3 -c "import json; print(json.load(open('custom_components/companion/manifest.json'))['version'])")
-          if [ "$tag" != "$version" ]; then
-            echo "Tag ${GITHUB_REF_NAME} does not match version $version in custom_components/companion/manifest.json"; exit 1
-          fi
       - name: Test
+        if: steps.version.outputs.new == 'true'
         run: |
           pip install pyyaml
           python3 -m unittest discover -s tests/generator
+          node --check custom_components/companion/frontend/companion-panel.js
           python3 tests/generator/generate_samples.py "$RUNNER_TEMP/generated"
           COMPANION_GENERATED="$RUNNER_TEMP/generated" dotnet test ha-netdaemon-companion.slnx
       - name: Publish the release
+        if: steps.version.outputs.new == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          prev=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
-          range="${prev:+$prev..}${GITHUB_REF_NAME}"
-          { echo "## Changes"; git log "$range" --no-merges --format='- %s'; } > notes.md
-          # The release may already exist when it was created on GitHub's website (which creates the tag).
-          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
-            gh release edit "${GITHUB_REF_NAME}" --notes-file notes.md
-          else
-            gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --notes-file notes.md --verify-tag
-          fi
+          # Release notes: this version's section of CHANGELOG.md.
+          awk -v v="## $VERSION" '$0==v{f=1;next} /^## /{if(f)exit} f' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "See CHANGELOG.md." > notes.md
+          gh release create "$VERSION" --target "$GITHUB_SHA" --title "$VERSION" --notes-file notes.md

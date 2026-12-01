@@ -90,7 +90,6 @@ Dependabot opens a pull request when a new one is out.
 
 ## Releasing
 
-1. Set `version` in `custom_components/companion/manifest.json`, e.g. `0.5.0`, and add an entry to
-   `CHANGELOG.md`.
-2. Push to `main`, then publish a GitHub release with the same number (Releases → Draft a new release,
-   tag `0.5.0`). The Release workflow tests it and writes the notes, and HACS offers the update.
+Automatic. When `version` in `custom_components/companion/manifest.json` changes on `main`, the Release
+workflow tests that commit and publishes a GitHub release with that version's section of `CHANGELOG.md`.
+HACS then offers the update. Pushes that don't change the version are not released.
