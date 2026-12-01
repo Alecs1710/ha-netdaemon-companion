@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.4.0
+
+- **Bonds take pools:** everything of a bondable kind in the chosen pools is a member, live. A light added to an area (or a device to a label) that the pool covers joins on its own; one that drops out goes back to how it was. Taking a pool member out by hand keeps it out until you add it again.
+- **Bonds sync similar inputs, not only lights:** like with like. Switches, input_booleans, fans and similar on/off; numbers and input_numbers their value; selects and input_selects their option; covers their position. Lights still also sync brightness, colour and effects.
+
 ## 2.3.0
 
 - **New triggers:** sunrise / sunset (with an offset before or after), any Home Assistant event (optionally only with certain data), and a state trigger on an **attribute** (like a TV's source).

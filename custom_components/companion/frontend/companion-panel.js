@@ -633,8 +633,8 @@ class CompanionPanel extends HTMLElement {
     if (kind === "bond") {
       const b = (await this.ws({ type: "companion/bonds" })).find((x) => x.id === id);
       if (!b) { this._toast("Not found."); return; }
-      const { members, look, effect, light, select, questions, ...item } = b;
-      this._editing = { kind, originalId: id, problems: [], item, members: [...members] };
+      const { members, explicit, excluded, from_pools, look, effect, light, select, questions, ...item } = b;
+      this._editing = { kind, originalId: id, problems: [], item, members: [...(explicit || members)] };
       this._render();
       return;
     }
@@ -1100,7 +1100,7 @@ class CompanionPanel extends HTMLElement {
   }
 
   _newBond() {
-    this._editing = { kind: "bond", originalId: null, problems: [], members: [], item: { name: "", id: "", mode: "mirror", delay: 0.5, manual: "ask", notify: [], timeout: 120, default: "apply" } };
+    this._editing = { kind: "bond", originalId: null, problems: [], members: [], item: { name: "", id: "", pools: [], mode: "mirror", delay: 0.5, manual: "ask", notify: [], timeout: 120, default: "apply" } };
     this._render();
   }
 
@@ -1114,8 +1114,11 @@ class CompanionPanel extends HTMLElement {
       if (!ed.originalId && v.name !== b.name && (!b.id || b.id === slug(b.name))) v = { ...v, id: slug(v.name) };
       b.name = v.name; b.id = v.id; details.data = v;
     });
-    const members = this._form([{ name: "members", label: "Lights and switches in the bond", helper: "Saving adds and removes them right away. A light that joins takes on the bond's look (the first one gives the bond its look); one that leaves goes back to how it was.", selector: { entity: { multiple: true, domain: ["light", "switch"] } } }],
-      { members: ed.members }, (v) => { ed.members = v.members || []; members.data = v; });
+    const fromPools = ed.originalId ? ((await this.ws({ type: "companion/bonds" })).find((x) => x.id === ed.originalId)?.from_pools || []) : [];
+    const members = this._form([
+      { name: "members", label: "Members", helper: "Like with like: lights and switches on/off (lights also brightness, colour and effects), numbers their value, selects their option, covers their position. Saving adds and removes them right away; the first one gives the bond its look, and one that leaves goes back to how it was.", selector: { entity: { multiple: true, domain: ["light", "switch", "input_boolean", "fan", "siren", "humidifier", "number", "input_number", "select", "input_select", "cover"] } } },
+      { name: "pools", label: "And everything of those kinds in these pools", helper: fromPools.length ? `Right now from pools: ${fromPools.map((e) => this._name(e)).join(", ")}. They follow the pools live.` : "Members come and go with the pool, live.", selector: { select: { multiple: true, mode: "dropdown", options: this._poolOptions() } } },
+    ], { members: ed.members, pools: b.pools || [] }, (v) => { ed.members = v.members || []; b.pools = v.pools || []; members.data = v; });
     const follow = this._form([
       { name: "mode", label: "How they follow a change", required: true, selector: { select: { mode: "dropdown", options: BOND_MODES.map(([value, label]) => ({ value, label })) } } },
       { name: "delay", label: "Delay (seconds)", helper: "Wave: between one light and the next. Random: the longest a light waits.", selector: { number: { mode: "box", min: 0, max: 30, step: 0.1 } } },

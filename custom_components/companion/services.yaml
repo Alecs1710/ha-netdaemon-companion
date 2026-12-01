@@ -10,7 +10,7 @@ bond_join:
       selector:
         entity:
           multiple: true
-          domain: [light, switch]
+          domain: [light, switch, input_boolean, fan, siren, humidifier, number, input_number, select, input_select, cover]
 bond_leave:
   fields:
     entity_id:
@@ -18,7 +18,7 @@ bond_leave:
       selector:
         entity:
           multiple: true
-          domain: [light, switch]
+          domain: [light, switch, input_boolean, fan, siren, humidifier, number, input_number, select, input_select, cover]
     restore:
       default: true
       selector:

@@ -42,7 +42,7 @@ class Companion:
         self.store = Store(pathlib.Path(hass.config.path(BASE_FOLDER)))
         self.supervisor = Supervisor(hass)
         self.last_deploy: dict[str, Any] = {}
-        self.bonds = BondManager(hass, pathlib.Path(hass.config.path(BASE_FOLDER)))
+        self.bonds = BondManager(hass, pathlib.Path(hass.config.path(BASE_FOLDER)), self.store)
         self.add_switches = None  # set by the switch platform
         self.switches: dict[str | None, Any] = {}
 
@@ -188,7 +188,7 @@ def _register_services(hass: HomeAssistant) -> None:
     async def dissolve(call):
         bond = _companion(hass).bonds.bonds.get(call.data["bond_id"])
         if bond is not None:
-            await bond.leave(list(bond.members))
+            await bond._remove(list(bond.members))
 
     hass.services.async_register(DOMAIN, "bond_join", join, vol.Schema({vol.Required("bond_id"): str, vol.Required("entity_id"): entities}))
     hass.services.async_register(DOMAIN, "bond_leave", leave, vol.Schema({vol.Required("entity_id"): entities, vol.Optional("restore", default=True): bool}))
@@ -290,6 +290,8 @@ async def ws_save(hass, connection, msg):
         return
     if msg["kind"] == "automation":
         await c.sync_switches()
+    if msg["kind"] == "pool":
+        c.bonds.sync_soon(0.5)  # bonds that use this pool follow it right away
     connection.send_result(msg["id"], {"ok": True, "item": item, "pending": await c.pending()})
 
 

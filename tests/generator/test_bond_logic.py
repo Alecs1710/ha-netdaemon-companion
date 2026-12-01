@@ -61,5 +61,23 @@ class BondLogicTests(unittest.TestCase):
         self.assertEqual({"on": True, "brightness": 255, "color_temp_kelvin": 3000}, {**b.Effect("breathe", {"color_temp_kelvin": 3000}).next()[0], "brightness": 255})
 
 
+class SimilarInputsTests(unittest.TestCase):
+    def test_numbers_selects_covers_and_toggles_sync_like_with_like(self):
+        num = b.capabilities("input_number", {})
+        sel = b.capabilities("input_select", {"options": ["Home", "Away"]})
+        cov = b.capabilities("cover", {"supported_features": 15})
+        tog = b.capabilities("input_boolean", {})
+        look = b.look_of("21.5", {}, "input_number")
+        self.assertEqual({"on": True, "value": 21.5}, look)
+        self.assertEqual(("input_number", "set_value", {"value": 21.5}), b.command(look, num))
+        self.assertEqual(("input_select", "select_option", {"option": "Away"}), b.command(b.look_of("Away", {}, "input_select"), sel))
+        self.assertEqual(("input_select", None, {}), b.command({"on": True, "value": "Gone"}, sel))  # not one of its options
+        self.assertEqual(("cover", "set_cover_position", {"position": 40}), b.command(b.look_of("open", {"current_position": 40}, "cover"), cov))
+        self.assertEqual(("homeassistant", "turn_off", {}), b.command({"on": False}, tog))
+        self.assertEqual(("input_number", None, {}), b.command({"on": True}, num))  # a light's look says nothing to a number
+        self.assertTrue(b.differs({"on": True, "value": 20.0}, {"on": True, "value": 21.5}))
+        self.assertFalse(b.differs({"on": True, "position": 41}, {"on": True, "position": 40}))
+
+
 if __name__ == "__main__":
     unittest.main()

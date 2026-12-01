@@ -15,11 +15,28 @@ MANUAL = ("ask", "apply", "keep", "snap", "leave")
 CHOICES = ("apply", "leave", "undo", "keep")
 COLOR_MODES = {"hs", "rgb", "rgbw", "rgbww", "xy"}
 EFFECTS = {"fireplace": "Fireplace", "candle": "Candle", "breathe": "Breathe", "colorloop": "Color loop"}
+# Kinds of entities a bond can hold; each syncs with others like it.
+TOGGLES = ("light", "switch", "input_boolean", "fan", "siren", "humidifier")  # on / off
+VALUES = ("number", "input_number")  # a number
+OPTIONS = ("select", "input_select")  # an option
+DOMAINS = (*TOGGLES, *VALUES, *OPTIONS, "cover")
 MIN_INTERVAL = 0.3  # seconds between two commands to one light (Zigbee lights lag behind faster updates)
 
 
-def look_of(state: str | None, attributes: dict) -> dict:
+def look_of(state: str | None, attributes: dict, domain: str | None = None) -> dict:
     """The look of an entity from its state and attributes."""
+    if domain in VALUES:
+        try:
+            return {"on": True, "value": float(state)}
+        except (TypeError, ValueError):
+            return {"on": True}
+    if domain in OPTIONS:
+        return {"on": True, "value": state} if state not in (None, "unknown", "unavailable") else {"on": True}
+    if domain == "cover":
+        look = {"on": state in ("open", "opening")}
+        if (attributes or {}).get("current_position") is not None:
+            look["position"] = int(attributes["current_position"])
+        return look
     on = state == "on"
     look: dict = {"on": on}
     if not on:
@@ -41,6 +58,9 @@ def capabilities(domain: str, attributes: dict) -> dict:
     a = attributes or {}
     modes = set(a.get("supported_color_modes") or [])
     return {
+        "domain": domain,
+        "options": list(a.get("options") or []),
+        "position": bool(int(a.get("supported_features") or 0) & 4),
         "light": domain == "light",
         "color": bool(modes & COLOR_MODES),
         "temp": "color_temp" in modes,
@@ -58,7 +78,18 @@ def hs_to_kelvin(hs) -> int:
 
 
 def command(look: dict, caps: dict, transition: float | None = None) -> tuple[str, str, dict]:
-    """(domain, service, data) that gives an entity this look as far as it can."""
+    """(domain, service, data) that gives an entity this look as far as it can (None: nothing to do)."""
+    d = caps.get("domain")
+    if d in VALUES:
+        v = look.get("value")
+        return (d, "set_value", {"value": v}) if isinstance(v, (int, float)) else (d, None, {})
+    if d in OPTIONS:
+        v = look.get("value")
+        return (d, "select_option", {"option": v}) if v is not None and (not caps.get("options") or v in caps["options"]) else (d, None, {})
+    if d == "cover":
+        if look.get("position") is not None and caps.get("position"):
+            return "cover", "set_cover_position", {"position": int(look["position"])}
+        return "cover", "open_cover" if look.get("on") else "close_cover", {}
     if not caps.get("light"):
         return "homeassistant", "turn_on" if look.get("on") else "turn_off", {}
     if not look.get("on"):
@@ -85,6 +116,12 @@ def differs(actual: dict, expected: dict) -> bool:
     """Whether an entity looks clearly different from what was asked (small device rounding is ignored)."""
     if bool(actual.get("on")) != bool(expected.get("on")):
         return True
+    if "value" in expected and "value" in actual and actual["value"] != expected["value"]:
+        both_numbers = isinstance(actual["value"], (int, float)) and isinstance(expected["value"], (int, float))
+        if not both_numbers or abs(actual["value"] - expected["value"]) > 1e-6:
+            return True
+    if expected.get("position") is not None and actual.get("position") is not None and abs(actual["position"] - expected["position"]) > 3:
+        return True
     if not actual.get("on"):
         return False
     if expected.get("brightness") is not None and actual.get("brightness") is not None and abs(actual["brightness"] - expected["brightness"]) > 8:
@@ -103,7 +140,7 @@ def merge(base: dict, change: dict) -> dict:
     out = dict(base)
     if "on" in change:
         out["on"] = bool(change["on"])
-    for k in ("brightness", "effect"):
+    for k in ("brightness", "effect", "value", "position"):
         if k in change:
             if change[k] in (None, ""):
                 out.pop(k, None)

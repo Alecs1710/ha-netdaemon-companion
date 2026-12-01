@@ -55,7 +55,8 @@ Companion add-on and remove this repository from the add-on store's repositories
 - **Shapes and collections:** a shape is a blueprint for pools (named slots such as switch and power).
   A pool with a shape fills the slots; a collection holds pools of one shape. An automation can run **for
   each** member and use its slots ("its power", `run.Slot("power")` in C#).
-- **Bonds:** live groups of lights (or switches) that change together, all at once, as a wave, at random
+- **Bonds:** live groups of lights, switches, numbers, selects or covers (like with like) that change
+  together, members added one by one or from pools (live), all at once, as a wave, at random
   moments, or independently. Lights join and leave on the go (and go back to how they were when they
   leave). Effects such as Fireplace run across the bond. A change made by hand can be applied to all, kept,
   undone, or make the light leave, or Companion asks on your phone. Each bond is a light in Home Assistant;
