@@ -1,6 +1,7 @@
 name: Release
 
-# Push a tag like v0.2.0 to publish a release. Companion installs the newest release by default.
+# Runs when a tag like v0.2.0 appears: pushed with git, or created by "Draft a new release" on GitHub.
+# It tests that version and writes the release notes. Companion installs the newest release by default.
 on:
   push:
     tags: ["v*.*.*"]
@@ -34,4 +35,9 @@ jobs:
           prev=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
           range="${prev:+$prev..}${GITHUB_REF_NAME}"
           { echo "## Changes"; git log "$range" --no-merges --format='- %s'; } > notes.md
-          gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --notes-file notes.md --verify-tag
+          # The release may already exist when it was created on GitHub's website (which creates the tag).
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release edit "${GITHUB_REF_NAME}" --notes-file notes.md
+          else
+            gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --notes-file notes.md --verify-tag
+          fi

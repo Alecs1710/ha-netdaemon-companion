@@ -53,7 +53,8 @@ Companion's **Version** option chooses what runs at home:
 
 1. Set `version` in `companion/config.yaml` to the new number, e.g. `0.2.0`, and add an entry to
    `companion/CHANGELOG.md`.
-2. Push a tag with the same number: `git tag v0.2.0 && git push origin v0.2.0`.
+2. On GitHub, open **Releases → Draft a new release**. Type the tag `v0.2.0`, choose **Create new
+   tag on publish**, target `main`, and **Publish**. Pushing the tag with git works too.
 
 The Release workflow tests it, checks that the tag matches the add-on version, and publishes the GitHub
 release. HA then offers the Companion update, and Companion installs the new automations.
