@@ -14,6 +14,8 @@ internal sealed class FakeHome : IHome
     public List<string> Calls { get; } = [];
     public List<EntityInfo> Registry { get; } = [];
     public IObservable<StateChangeInfo> StateChanges => _changes;
+    public Subject<CompanionCommand> CommandSubject { get; } = new();
+    public IObservable<CompanionCommand> Commands => CommandSubject;
 
     public IReadOnlyList<EntityInfo> AllEntities() => Registry.ToList();
 

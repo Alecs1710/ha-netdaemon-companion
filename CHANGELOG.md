@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.0
+
+- **Most changes apply without restarting NetDaemon.** NetDaemon now runs one Companion app that reads your automations as data (`model.json`) and reloads them within seconds when you apply. Unchanged automations keep running untouched. Only new or changed **C#** (and Companion updates) still needs a restart; the apply dialog says which.
+- **Kill switches:** every automation gets a switch in Home Assistant (`switch.companion_…`), plus **All automations**. Turning one off pauses that automation at once and stops whatever it is doing, loops included, without a restart. They work from dashboards, voice and other automations; the switches in Companion's list are the same ones.
+- **Loops:** the new **Repeat** action repeats steps forever, while or until conditions hold, or a number of times. A loop needs a Wait inside, each round takes at least 0.1 s, and only the first rounds are shown in full in the Timeline (then a note every 100).
+- **If / else** action, with its own conditions and steps.
+- **Run modes:** when an automation triggers while it is still running, ignore the new trigger, restart, queue, or run both.
+- **Run now** and **Stop** buttons in the editor.
+- **Exclusions** from Home Assistant's picker ("Exclude target") work in triggers, conditions and actions.
+- C# blocks: `run.Wait(...)` and `run.Alive` let long C# loops end when stopped.
+- Upgrading: the first apply after updating restarts NetDaemon once (Companion update); your automations keep working.
+
 ## 1.4.0
 
 - **Pool editor uses Home Assistant's own picker again**, plus a **Pools** picker that is always there. To leave something out (like one plug of an area), use the picker's own **Exclude target**; **Leave out pools** takes whole pools out.

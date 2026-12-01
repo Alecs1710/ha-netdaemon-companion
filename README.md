@@ -31,12 +31,16 @@ Companion add-on and remove this repository from the add-on store's repositories
 
 ## Using it
 
-- **Automations:** create, edit, enable or disable, and delete automations. New ones start in **dry run**:
+- **Automations:** create, edit, pause and delete automations. New ones start in **dry run**:
   they show in the Timeline what they would do without doing it. Untick it when you trust them.
   - Triggers: state change (from/to, "stays for"), number above/below, time of day, repeat, NetDaemon start.
   - Conditions: state, number (any of / all of), time window, C# expression.
-  - Actions: any Home Assistant action, wait, C# code.
-  - **Preview code** shows the generated NetDaemon C#.
+  - Actions: any Home Assistant action, wait, **repeat** (forever, while, until, N times), **if / else**,
+    C# code.
+  - **Run modes:** what happens when it triggers while still running (ignore, restart, queue, both).
+  - **Run now** / **Stop** buttons; **Preview** shows what NetDaemon runs.
+- **Kill switches:** each automation has a switch in Home Assistant (`switch.companion_…`), plus
+  **All automations**. Off pauses it at once and stops what it is doing (loops too), without a restart.
 - **Pools:** pick entities, devices, areas, floors, labels and other pools with Home Assistant's own
   picker. Leave things out with the picker's **Exclude target**, or whole pools with **Leave out pools**.
   **Member of** puts a pool inside other pools. The editor shows what is in the pool right now.
@@ -51,9 +55,9 @@ Companion add-on and remove this repository from the add-on store's repositories
   each action. Filter by automation and search.
 - **Map:** which automation reads or changes what, with **conflicts** (two automations changing the same
   entity) highlighted.
-- **Pending changes:** saving never restarts NetDaemon. Saved changes (and Companion updates) wait until
-  you click **Review and apply…** in the notice at the top, which lists them and asks before restarting
-  NetDaemon. You stay where you are while saving and applying.
+- **Pending changes:** saving never touches NetDaemon. **Review and apply…** (in the notice at the
+  top) lists the changes and applies them. Most apply within seconds without restarting NetDaemon; only
+  new C# (and Companion updates) needs a restart, and the dialog says so first.
 - **Status:** versions, pending changes, the last apply, NetDaemon's settings and log, **Review and
   apply…** and **Restart NetDaemon**.
 
@@ -62,8 +66,9 @@ Companion add-on and remove this repository from the add-on store's repositories
 | Path | What |
 |---|---|
 | `automations/*.yaml`, `pools/*.yaml` | Your automations and pools: the source. Export and import these. |
-| `netdaemon/runtime/` | The C# runtime shipped with Companion, copied here on start. |
-| `netdaemon/automations/*.cs`, `Pools.cs` | Generated from the YAML. Don't edit them. |
+| `netdaemon/runtime/` | The C# runtime shipped with Companion, copied here when you apply. |
+| `netdaemon/model.json` | Your automations and pools as NetDaemon runs them; reloaded live. Don't edit it. |
+| `netdaemon/automations/Code.cs` | Your C# blocks, compiled by NetDaemon. Don't edit it. |
 | `traces/*.jsonl`, `manifest.json` | What ran and why (kept 14 days), and the map. |
 
 NetDaemon compiles all automations together. If a **C# block** has a mistake, none of them run until it's

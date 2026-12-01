@@ -1,0 +1,168 @@
+using System.Reactive.Concurrency;
+using System.Text.Json;
+using Companion.Runtime;
+using Companion.Tracing;
+
+namespace Companion.Tests;
+
+/// <summary>Automations run from model.json by <see cref="CompanionHost"/>.</summary>
+[Collection("Pools")]
+public class HostTests : IDisposable
+{
+    private readonly FakeHome _home = new();
+    private readonly HistoricalScheduler _clock = new(new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.Zero));
+    private readonly MemoryTraceSink _sink = new();
+    private readonly TraceHub _hub;
+    private readonly string _dir = Directory.CreateTempSubdirectory("companion").FullName;
+
+    public HostTests()
+    {
+        // xunit's synchronization context makes awaits resume later on another thread; NetDaemon's threads have
+        // none, so a run continues the moment its timer fires. Match that here.
+        SynchronizationContext.SetSynchronizationContext(null);
+        _hub = new TraceHub(_sink, () => _clock.Now);
+        _home.Add("light.hall", area: "hall").Add("light.hall_night", area: "hall").Add("light.kitchen", area: "kitchen");
+        _home.Set("input_button.go", "never");
+    }
+
+    public void Dispose() => Directory.Delete(_dir, true);
+
+    private string Model(object model)
+    {
+        SynchronizationContext.SetSynchronizationContext(null); // see the constructor
+        var path = Path.Combine(_dir, "model.json");
+        File.WriteAllText(path, JsonSerializer.Serialize(model));
+        return path;
+    }
+
+    private static object Toggle(string id, string? sw, object[] actions, string mode = "single") => new
+    {
+        id, name = id, dry_run = false, mode, @switch = sw,
+        triggers = new object[] { new { type = "state", target = new { entity_id = new[] { "input_button.go" } } } },
+        conditions = Array.Empty<object>(),
+        actions,
+    };
+
+    private static readonly object Wait1 = new { type = "delay", seconds = 1 };
+    private static readonly object ToggleHall = new { type = "service", service = "light.toggle", target = new { area_id = new[] { "hall" }, exclude = new { entity_id = new[] { "light.hall_night" } } } };
+
+    private void Press()
+    {
+        SynchronizationContext.SetSynchronizationContext(null);
+        _home.Set("input_button.go", _clock.Now.Ticks.ToString());
+    }
+
+    [Fact]
+    public void A_loop_runs_until_its_kill_switch_turns_off_and_the_timeline_stays_short()
+    {
+        _home.Set("switch.companion_blink", "on");
+        var path = Model(new { kill_all = "switch.companion_all", pools = Array.Empty<object>(), automations = new[] {
+            Toggle("blink", "switch.companion_blink", [new { type = "repeat", repeat = "forever", actions = new[] { ToggleHall, Wait1 } }]) } });
+        using var host = new CompanionHost(_home, _clock, null, null, path, _hub);
+
+        Press();
+        _clock.AdvanceBy(TimeSpan.FromSeconds(500.5));
+        Assert.Equal(501, _home.Calls.Count);
+        Assert.All(_home.Calls, c => Assert.Equal("light.toggle light.hall", c)); // the excluded night light is left alone
+
+        _home.Set("switch.companion_blink", "off");
+        _clock.AdvanceBy(TimeSpan.FromSeconds(10));
+        Assert.Equal(501, _home.Calls.Count);
+        Assert.True(host.Automations["blink"].Paused);
+        Press(); // ignored while off
+        _clock.AdvanceBy(TimeSpan.FromSeconds(10));
+        Assert.Equal(501, _home.Calls.Count);
+        Assert.Contains(_sink.Records, r => r.Text == "Stopped: switch.companion_blink is off");
+        Assert.True(_sink.Records.Count(r => r.Kind == TraceKind.Action) <= 3); // only the first iterations in full
+        Assert.Contains(_sink.Records, r => r.Text == "Repeat: iteration 500");
+
+        _home.Set("switch.companion_blink", "on");
+        Press();
+        _clock.AdvanceBy(TimeSpan.FromSeconds(0.5));
+        Assert.Equal(502, _home.Calls.Count);
+    }
+
+    [Fact]
+    public void The_all_switch_and_the_stop_button_stop_runs()
+    {
+        _home.Set("switch.companion_all", "on");
+        var path = Model(new { kill_all = "switch.companion_all", pools = Array.Empty<object>(), automations = new[] {
+            Toggle("a", null, [new { type = "repeat", repeat = "forever", actions = new[] { ToggleHall, Wait1 } }]) } });
+        using var host = new CompanionHost(_home, _clock, null, null, path, _hub);
+        Press();
+        _clock.AdvanceBy(TimeSpan.FromSeconds(2.5));
+        _home.CommandSubject.OnNext(new CompanionCommand("stop", "a"));
+        _clock.AdvanceBy(TimeSpan.FromSeconds(5));
+        Assert.Equal(3, _home.Calls.Count);
+        Assert.Contains(_sink.Records, r => r.Text == "Stopped: Stop button");
+
+        _home.CommandSubject.OnNext(new CompanionCommand("run", "a"));
+        _clock.AdvanceBy(TimeSpan.FromSeconds(0.5));
+        _home.Set("switch.companion_all", "off");
+        _clock.AdvanceBy(TimeSpan.FromSeconds(5));
+        Assert.Equal(4, _home.Calls.Count);
+    }
+
+    [Fact]
+    public void Restart_mode_stops_the_busy_run_and_queued_waits()
+    {
+        var path = Model(new { pools = Array.Empty<object>(), automations = new[] {
+            Toggle("r", null, [ToggleHall, new { type = "delay", seconds = 10 }, new { type = "service", service = "light.turn_off", target = new { entity_id = new[] { "light.kitchen" } } }], "restart"),
+            Toggle("q", null, [new { type = "delay", seconds = 10 }, new { type = "service", service = "light.turn_on", target = new { entity_id = new[] { "light.kitchen" } } }], "queued") } });
+        using var host = new CompanionHost(_home, _clock, null, null, path, _hub);
+        Press();
+        _clock.AdvanceBy(TimeSpan.FromSeconds(5));
+        Press();
+        _clock.AdvanceBy(TimeSpan.FromSeconds(30));
+        Assert.Equal(1, _home.Calls.Count(c => c == "light.turn_off light.kitchen")); // the first run was restarted
+        Assert.Equal(2, _home.Calls.Count(c => c == "light.turn_on light.kitchen"));  // the second waited, then ran
+        Assert.Contains(_sink.Records, r => r.Text == "Stopped: restarted by a new trigger");
+    }
+
+    [Fact]
+    public void Changing_the_model_reloads_only_what_changed()
+    {
+        var a = Toggle("a", null, [ToggleHall]);
+        var path = Model(new { pools = Array.Empty<object>(), automations = new[] { a, Toggle("b", null, [ToggleHall]) } });
+        using var host = new CompanionHost(_home, _clock, null, null, path, _hub);
+        var before = host.Automations;
+        Model(new { pools = Array.Empty<object>(), automations = new[] { a, Toggle("c", null, [ToggleHall]) } });
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(5));
+        host.Reload();
+        Assert.Same(before["a"], host.Automations["a"]);
+        Assert.Equal(["a", "c"], host.Automations.Keys.Order());
+        Assert.Contains(_sink.Records, r => r.Text.StartsWith("Loaded: 1 new, 0 changed, 1 removed, 1 unchanged", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void If_else_and_missing_code_are_traced()
+    {
+        _home.Set("light.kitchen", "on");
+        var path = Model(new { pools = Array.Empty<object>(), automations = new[] {
+            Toggle("i", null, [new {
+                type = "if",
+                conditions = new object[] { new { type = "state", target = new { entity_id = new[] { "light.kitchen" } }, match = "any", states = new[] { "off" } } },
+                actions = new object[] { ToggleHall },
+                @else = new object[] { new { type = "code", key = "nope", label = "New C#" } },
+            }]) } });
+        using var host = new CompanionHost(_home, _clock, null, null, path, _hub);
+        Press();
+        _clock.AdvanceBy(TimeSpan.FromSeconds(1));
+        Assert.Empty(_home.Calls);
+        Assert.Contains(_sink.Records, r => r.Text == "If: no, so the else steps");
+        Assert.Contains(_sink.Records, r => r.Kind == TraceKind.Error && r.Text.StartsWith("New C#: this C# changed and is not compiled yet", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_generated_sample_model_loads()
+    {
+        if (Environment.GetEnvironmentVariable("COMPANION_GENERATED") is not { Length: > 0 } generated)
+        {
+            return;
+        }
+
+        using var host = new CompanionHost(_home, _clock, null, null, Path.Combine(generated, "model.json"), _hub);
+        Assert.Contains("blink_while_door_open", host.Automations.Keys);
+        Assert.DoesNotContain(_sink.Records, r => r.Kind == TraceKind.Error);
+    }
+}

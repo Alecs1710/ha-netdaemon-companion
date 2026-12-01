@@ -1,3 +1,4 @@
+import json
 import pathlib
 import sys
 import tempfile
@@ -117,31 +118,41 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(["living_lights_2"], copy["actions"][0]["target"]["pool_id"])
         self.assertEqual(["living_lights_2"], copy["conditions"][0]["target"]["pool_id"])
 
-    def test_deploy_copies_the_runtime_and_generates_enabled_automations(self):
+    def test_deploy_copies_the_runtime_and_writes_the_model(self):
         self.store.save("pool", POOL)
         self.store.save("automation", AUTOMATION)
         self.store.save("automation", {**AUTOMATION, "name": "Disabled one", "enabled": False})
         result = self.store.deploy("test")
         self.assertIsNone(result.error)
         self.assertTrue((self.store.runtime / "Companion" / "Runtime" / "CompanionAutomation.cs").exists())
-        generated = sorted(p.name for p in self.store.generated.iterdir())
-        self.assertEqual(["Pools.cs", "lights_off_at_night.cs"], generated)
-        self.assertIn('pools["living_lights"]', (self.store.generated / "Pools.cs").read_text())
+        self.assertEqual(["Code.cs"], sorted(p.name for p in self.store.generated.iterdir()))
+        model = json.loads(self.store.model_file.read_text())
+        # Both are there: whether one runs is up to its kill switch.
+        self.assertEqual(["disabled_one", "lights_off_at_night"], [a["id"] for a in model["automations"]])
+        self.assertEqual(["living_lights"], [p["id"] for p in model["pools"]])
         self.assertEqual([], self.store.deploy("again").changed)  # nothing changed the second time
 
     def test_saving_only_makes_changes_pending_until_applied(self):
         self.store.save("pool", POOL)
         self.store.save("automation", AUTOMATION)
         pending = self.store.pending()
-        self.assertEqual({"what": "Companion update", "change": "new runtime"}, pending[0])
-        self.assertIn({"what": "Lights off at night", "change": "added or turned on"}, pending)
-        self.assertFalse(self.store.generated.exists() and any(self.store.generated.iterdir()))  # nothing written
+        self.assertEqual({"what": "Companion update", "change": "new runtime", "restart": True}, pending[0])
+        self.assertIn({"what": "Lights off at night", "change": "added", "restart": False}, pending)
+        self.assertFalse(self.store.model_file.exists())  # nothing written
         self.store.deploy("apply")
         self.assertEqual([], self.store.pending())
-        self.store.save("automation", {**AUTOMATION, "enabled": False}, original_id="lights_off_at_night")
-        self.assertEqual([{"what": "Lights off at night", "change": "turned off"}], self.store.pending())
+        # Changing steps applies live; only new C# needs a restart. The kill switch is not a pending change.
+        self.store.set_enabled("lights_off_at_night", False)
+        self.assertEqual([], self.store.pending())
         self.store.save("automation", {**AUTOMATION, "dry_run": True}, original_id="lights_off_at_night")
-        self.assertEqual([{"what": "Lights off at night", "change": "changed"}], self.store.pending())
+        self.assertEqual([{"what": "Lights off at night", "change": "changed", "restart": False}], self.store.pending())
+        self.store.save("automation", {**AUTOMATION, "actions": [{"type": "code", "code": "run.Trace.Note(null, \"hi\");"}]}, original_id="lights_off_at_night")
+        self.assertEqual([{"what": "Lights off at night", "change": "changed (new C#)", "restart": True}], self.store.pending())
+        self.assertTrue(self.store.needs_restart(self.store.deploy("apply").changed))
+        # Renaming an automation with C# changes no compiled code.
+        self.store.save("automation", {**AUTOMATION, "name": "Renamed", "id": "lights_off_at_night", "actions": [{"type": "code", "code": "run.Trace.Note(null, \"hi\");"}]}, original_id="lights_off_at_night")
+        self.assertEqual([{"what": "Renamed", "change": "changed", "restart": False}], self.store.pending())
+        self.assertFalse(self.store.needs_restart(self.store.deploy("apply").changed))
 
     def test_deploy_reports_problems_instead_of_generating(self):
         (self.store.automations / "broken.yaml").write_text("name: Broken\ntriggers: []\nactions: []\n")

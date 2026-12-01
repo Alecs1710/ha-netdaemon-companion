@@ -296,6 +296,9 @@ public sealed class TraceRun
     /// <summary>Run number, or 0 while nothing has been recorded.</summary>
     public long Number => _run;
 
+    /// <summary>While true only errors are recorded (used inside long loops, so they don't flood the Timeline).</summary>
+    public bool Quiet { get; set; }
+
     /// <summary>
     /// Record how the automation sees <paramref name="scope"/> now. Only written when it differs from the
     /// last decision for that scope, so periodic runs do not flood the trace.
@@ -334,6 +337,11 @@ public sealed class TraceRun
         IReadOnlyDictionary<string, string?>? inputs = null,
         bool? passed = null)
     {
+        if (Quiet && kind != TraceKind.Error)
+        {
+            return;
+        }
+
         if (_run == 0)
         {
             _run = _tracer.NextRun();

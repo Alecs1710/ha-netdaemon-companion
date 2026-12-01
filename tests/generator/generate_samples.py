@@ -1,4 +1,5 @@
-"""Generate C# for every sample automation and pool into a folder (for the C# source-mode compile test)."""
+"""Generate model.json and Code.cs from the sample automations and pools (for the C# tests)."""
+import json
 import pathlib
 import sys
 
@@ -16,13 +17,13 @@ for p in pools:
     problems = generator.validate_pool(p, pool_ids)
     if problems:
         sys.exit(f"pool {p['id']}: {problems}")
-(out / "Pools.cs").write_text(generator.generate_pools(pools), encoding="utf-8")
-print(f"generated Pools.cs ({len(pools)} pools)")
+automations = []
 for sample in sorted(samples.glob("*.yaml")):
     defn = yaml.safe_load(sample.read_text(encoding="utf-8"))
     problems = generator.validate(defn, pool_ids)
     if problems:
         sys.exit(f"{sample.name}: {problems}")
-    d = generator.normalize(defn)
-    (out / f"{d['id']}.cs").write_text(generator.generate(defn), encoding="utf-8")
-    print(f"generated {d['id']}.cs")
+    automations.append(generator.normalize(defn))
+(out / "Code.cs").write_text(generator.generate_code(automations), encoding="utf-8")
+(out / "model.json").write_text(json.dumps(generator.model(automations, pools), indent=1), encoding="utf-8")
+print(f"generated Code.cs and model.json ({len(automations)} automations, {len(pools)} pools)")

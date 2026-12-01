@@ -26,6 +26,8 @@ const MDI = {
   device: "M3 6H21V4H3C1.9 4 1 4.9 1 6V18C1 19.1 1.9 20 3 20H7V18H3V6M13 12H9V13.78C8.39 14.33 8 15.11 8 16C8 16.89 8.39 17.67 9 18.22V20H13V18.22C13.61 17.67 14 16.88 14 16S13.61 14.33 13 13.78V12M11 17.5C10.17 17.5 9.5 16.83 9.5 16S10.17 14.5 11 14.5 12.5 15.17 12.5 16 11.83 17.5 11 17.5M22 8H16C15.5 8 15 8.5 15 9V19C15 19.5 15.5 20 16 20H22C22.5 20 23 19.5 23 19V9C23 8.5 22.5 8 22 8M21 18H17V10H21V18Z",
   floor: "M12,3L2,12H5V20H19V12H22L12,3M10,8H14V18H12V10H10V8Z",
   label: "M17.63,5.84C17.27,5.33 16.67,5 16,5H5A2,2 0 0,0 3,7V17A2,2 0 0,0 5,19H16C16.67,19 17.27,18.66 17.63,18.15L22,12L17.63,5.84Z",
+  stop: "M18,18H6V6H18V18Z",
+  run: "M8,5.14V19.14L19,12.14L8,5.14Z",
   refresh: "M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z",
 };
 const TABS = [
@@ -35,7 +37,7 @@ const TABS = [
 const TYPES = {
   triggers: { state: "Entity changes state", number: "Number goes above / below", time: "Time of day", interval: "Repeat every", startup: "When NetDaemon starts" },
   conditions: { state: "Is in a state", not_state: "Is not in a state", number: "Number is above / below", time: "Time is between", code: "C# expression" },
-  actions: { service: "Perform an action", delay: "Wait", code: "C# code" },
+  actions: { service: "Perform an action", delay: "Wait", repeat: "Repeat (loop)", if: "If / else", code: "C# code" },
 };
 const SECTIONS = [
   ["triggers", "Triggers", "When any of these happens, the automation runs.", "Add trigger", MDI.trigger],
@@ -43,6 +45,15 @@ const SECTIONS = [
   ["actions", "Actions", "Done in order.", "Add action", MDI.action],
 ];
 const TARGET_KEYS = ["entity_id", "device_id", "area_id", "floor_id", "label_id"];
+const BLANK = { triggers: { type: "state", target: {} }, conditions: { type: "state", target: {}, match: "any", states: [] }, actions: { type: "service", target: {} } };
+const REPEATS = [["forever", "Forever, until stopped"], ["while", "While conditions hold"], ["until", "Until conditions hold"], ["count", "A number of times"]];
+// Home Assistant's target value, kept with its exclusions ("Exclude target").
+const cleanTarget = (x, withExclude = true) => {
+  const t = {};
+  for (const k of TARGET_KEYS) { const v = x?.[k]; if (v != null && (!Array.isArray(v) || v.length)) t[k] = Array.isArray(v) ? v : [v]; }
+  if (withExclude && x?.exclude) { const e = cleanTarget(x.exclude, false); if (Object.keys(e).length) t.exclude = e; }
+  return t;
+};
 
 // Home Assistant loads its editor controls lazily; loading the automation editor makes them available.
 async function loadHaElements() {
@@ -127,6 +138,8 @@ ha-alert{display:block;margin-bottom:16px}
 .section-head p{margin:0 0 0 auto;color:var(--secondary-text-color);font-size:14px}
 ha-expansion-panel.step{display:block;margin-bottom:8px;--expansion-panel-summary-padding:0 8px 0 16px;--ha-card-border-radius:var(--c-radius);background:var(--c-surface);border-radius:var(--c-radius)}
 .step-body{padding:0 16px 16px}
+.nested{margin:12px 0 0;padding:4px 0 0 12px;border-left:2px solid var(--c-outline)}
+.nested h4{margin:4px 0 8px;font-size:14px;font-weight:var(--ha-font-weight-medium,500);color:var(--secondary-text-color)}
 .step-body ha-form,.step-body ha-service-control{display:block}
 .step-body ha-service-control{margin:8px -16px 0}
 .hint{color:var(--secondary-text-color);font-size:12px;margin:8px 0 0}
@@ -240,7 +253,9 @@ class CompanionPanel extends HTMLElement {
   _toolbarIcons() {
     const icon = (path, label, onclick) => el("ha-icon-button", { ".path": path, ".label": label, title: label, onclick });
     const ed = this._editing;
-    if (ed?.kind === "automation") return [icon(MDI.code, "Preview code", () => this._preview("automation", ed.item)),
+    if (ed?.kind === "automation") return [
+      ...(ed.originalId ? [icon(MDI.run, "Run now (conditions still apply)", () => this._command("run", ed.originalId)), icon(MDI.stop, "Stop what it is doing now", () => this._command("stop", ed.originalId))] : []),
+      icon(MDI.code, "Preview", () => this._preview("automation", ed.item)),
       ...(ed.originalId ? [icon(MDI.export, "Export", () => this._export("automation", ed.originalId)), icon(MDI.copy, "Duplicate", () => this._duplicate()), icon(MDI.delete, "Delete", () => this._delete("automation", ed.originalId, ed.item.name))] : [])];
     if (ed?.kind === "pool") return ed.originalId ? [icon(MDI.export, "Export", () => this._export("pool", ed.originalId)), icon(MDI.delete, "Delete", () => this._delete("pool", ed.originalId, ed.item.name))] : [];
     if (this._tab === "automations" || this._tab === "pools") return [icon(MDI.import, "Import", () => this._importDialog())];
@@ -330,20 +345,23 @@ class CompanionPanel extends HTMLElement {
   // Shows what is pending and asks before restarting NetDaemon.
   async _applyDialog() {
     const { pending } = await this.ws({ type: "companion/pending" });
+    const restart = pending.some((c) => c.restart);
     if (!pending.length) { this._toast("Nothing to apply: NetDaemon already runs your saved automations."); this._refreshBanners(); return; }
     const go = el("ha-button", { onclick: async () => {
       go.disabled = true;
       const r = await this.ws({ type: "companion/apply" });
       this._closeModal();
       if (r.error) { this._toast(`Could not apply: ${r.error}`); return; }
-      this._toast(r.restart ? r.restart.message : "Applied. NetDaemon loads the changes when it starts.");
+      this._toast(r.restart ? r.restart.message : r.needs_restart ? "Applied. NetDaemon compiles the changes when it starts." : "Applied. NetDaemon picks them up within a few seconds.");
       if (r.restart?.ok) this._watchRestart(); else this._refreshBanners();
       if (this._tab === "status" && !this._editing) this._renderBody();
-    } }, "Apply and restart NetDaemon");
+    } }, restart ? "Apply and restart NetDaemon" : "Apply");
     this._modal("Apply changes?",
       el("p", { text: "These saved changes are not running yet:" }),
       el("div", { class: "kv" }, pending.map((c) => el("div", { class: "row" }, el("span", { class: "label", text: c.what }), el("span", { class: "value", text: c.change })))),
-      el("p", { class: "hint", text: "NetDaemon restarts to load them: all your Companion automations stop for a few seconds, and timers that were running (like “stays on for 10 minutes”) start over." }),
+      el("p", { class: "hint", text: restart
+        ? `${pending.some((c) => c.what === "Companion update") ? "Companion was updated" : "Some of this is new C#"}, so NetDaemon restarts to compile it: all your Companion automations stop for a few seconds, and timers that were running (like “stays on for 10 minutes”) start over. Other changes later apply without a restart.`
+        : "No restart needed: NetDaemon picks these up within a few seconds. Only the automations that changed start over." }),
       el("div", { class: "buttons" }, el("ha-button", { appearance: "plain", onclick: () => this._closeModal() }, "Not now"), go));
   }
 
@@ -422,15 +440,13 @@ class CompanionPanel extends HTMLElement {
     const d = clone(step);
     const t = d.target || {};
     d.pools = t.pool_id || [];
-    d.target = {};
-    for (const k of TARGET_KEYS) if (t[k]?.length) d.target[k] = t[k];
+    d.target = cleanTarget(t);
     for (const k of ["for", "every", "seconds"]) if (d[k] != null && typeof d[k] !== "object") d[k] = asDuration(d[k]);
     return d;
   }
   static _fromForm(d) {
     const s = clone(d);
-    const t = {};
-    for (const k of TARGET_KEYS) { const v = s.target?.[k]; if (v != null && (!Array.isArray(v) || v.length)) t[k] = Array.isArray(v) ? v : [v]; }
+    const t = cleanTarget(s.target);
     if (s.pools?.length) t.pool_id = s.pools;
     delete s.pools;
     s.target = t;
@@ -463,6 +479,8 @@ class CompanionPanel extends HTMLElement {
       return [type];
     }
     if (t === "delay") return [type, { name: "seconds", label: "Wait for", selector: { duration: {} } }];
+    if (t === "repeat") return [type, { name: "repeat", label: "Repeat", required: true, selector: { select: { mode: "dropdown", options: REPEATS.map(([value, label]) => ({ value, label })) } } },
+      ...(step.repeat === "count" ? [{ name: "count", label: "Times", required: true, selector: { number: { mode: "box", min: 1, step: 1 } } }] : [])];
     if (t === "code") return [type, ...code("C# statements", "Available: run (State, Number, Pool, Service, Trace), Ha (NetDaemon) and Pools.Entities(\"id\").")];
     return [type];
   }
@@ -488,6 +506,9 @@ class CompanionPanel extends HTMLElement {
       return `${title}${TARGET_KEYS.some((k) => s.target?.[k]?.length) || s.target?.pool_id?.length ? ` on ${tt}` : ""}`;
     }
     if (t === "delay") return `Wait ${durationText(s.seconds) || "…"}`;
+    const n = (x) => `${(x || []).length} step${(x || []).length === 1 ? "" : "s"}`;
+    if (t === "repeat") return { forever: "Repeat forever", while: "Repeat while…", until: "Repeat until…", count: `Repeat ${s.count || "…"} times` }[s.repeat || "forever"] + ` (${n(s.actions)})`;
+    if (t === "if") return `If ${(s.conditions || []).length ? (s.conditions || []).map((c) => this._stepSummary("conditions", c).replace(/^If /, "")).join(" and ") : "…"}: ${n(s.actions)}, else ${n(s.else)}`;
     return s.label || "C# code";
   }
 
@@ -495,8 +516,9 @@ class CompanionPanel extends HTMLElement {
   async _automationList(view) {
     const list = await this.ws({ type: "companion/list", kind: "automation" });
     const items = list.map((a) => {
-      const sw = el("ha-switch", { ".checked": !!a.enabled && !a.broken, ".disabled": !!a.broken, title: a.enabled ? "Enabled" : "Disabled", onclick: (e) => e.stopPropagation() });
-      sw.addEventListener("change", (e) => this._setEnabled(a.id, e.target.checked));
+      const on = a.switch && this._hass.states[a.switch] ? this._hass.states[a.switch].state === "on" : !!a.enabled;
+      const sw = el("ha-switch", { ".checked": on && !a.broken, ".disabled": !!a.broken, title: a.enabled ? "Enabled" : "Disabled", onclick: (e) => e.stopPropagation() });
+      sw.addEventListener("change", (e) => this._setEnabled(a, e.target.checked));
       const chips = [];
       if (a.broken) chips.push(el("span", { class: "chip bad", text: "cannot read file" }));
       if (a.dry_run) chips.push(el("span", { class: "chip dry", text: "dry run" }));
@@ -508,7 +530,14 @@ class CompanionPanel extends HTMLElement {
       el("div", { class: "card-header" }, el("h2", { text: "Automations" })),
       items.length ? el("div", { class: "list" }, items) : el("div", { class: "empty", text: "No automations yet. Create one with “New automation”, or import a file." })));
   }
-  async _setEnabled(id, enabled) {
+  async _setEnabled(a, enabled) {
+    const id = a.id;
+    if (a.switch) {
+      // The kill switch: takes effect right away, no pending change and no restart.
+      await this._hass.callService("switch", enabled ? "turn_on" : "turn_off", { entity_id: a.switch });
+      this._toast(`${a.name} ${enabled ? "runs again" : "is paused, and stopped if it was doing something"}.`);
+      return;
+    }
     const r = await this.ws({ type: "companion/get", kind: "automation", item_id: id });
     const save = await this.ws({ type: "companion/save", kind: "automation", item: { ...r.item, enabled }, original_id: id });
     this._toast(save.ok ? `${r.item.name} will be ${enabled ? "on" : "off"} once you apply the pending changes.` : (save.problems || []).join(" "));
@@ -536,12 +565,14 @@ class CompanionPanel extends HTMLElement {
     const details = this._form([
       { name: "name", label: "Name", required: true, selector: { text: {} } },
       { name: "id", label: "Id", helper: "File name; letters, digits and _.", selector: { text: {} } },
-      { name: "enabled", label: "Enabled", selector: { boolean: {} } },
+      { name: "mode", label: "When it triggers while still running", required: true, selector: { select: { mode: "dropdown", options: [
+        { value: "single", label: "Ignore the new trigger" }, { value: "restart", label: "Stop the running one and start again" },
+        { value: "queued", label: "Run after the running one ends" }, { value: "parallel", label: "Run both at the same time" }] } } },
       { name: "dry_run", label: "Dry run", helper: "Only show in the Timeline what it would do; nothing is changed.", selector: { boolean: {} } },
-    ], { name: a.name, id: a.id, enabled: a.enabled !== false, dry_run: !!a.dry_run }, (v) => {
+    ], { name: a.name, id: a.id, mode: a.mode || "single", dry_run: !!a.dry_run }, (v) => {
       if (!ed.originalId && v.name !== a.name && (!a.id || a.id === slug(a.name))) v = { ...v, id: slug(v.name) };
       Object.assign(a, v);
-      details.data = { name: a.name, id: a.id, enabled: a.enabled, dry_run: a.dry_run };
+      details.data = { name: a.name, id: a.id, mode: a.mode, dry_run: a.dry_run };
     });
     view.replaceChildren(
       ...ed.problems.map((p) => this._alert("error", p)),
@@ -552,14 +583,18 @@ class CompanionPanel extends HTMLElement {
   _section(key, title, help, addLabel, icon) {
     const a = this._editing.item;
     a[key] = a[key] || [];
-    const box = el("div");
-    const draw = (openIndex) => box.replaceChildren(...a[key].map((step, i) => this._stepPanel(key, a[key], step, i, draw, i === openIndex)));
-    draw(a[key].length === 1 ? 0 : -1);
-    const blank = { triggers: { type: "state", target: {} }, conditions: { type: "state", target: {}, match: "any", states: [] }, actions: { type: "service", target: {} } }[key];
     return el("div", { class: "section" },
       el("div", { class: "section-head" }, el("ha-svg-icon", { ".path": icon }), el("h3", { text: title }), el("p", { text: help })),
-      box,
-      el("ha-button", { class: "add", appearance: "filled", variant: "neutral", size: "small", onclick: () => { a[key].push(clone(blank)); draw(a[key].length - 1); } },
+      this._stepList(key, a[key], addLabel));
+  }
+
+  // A list of steps with an add button; used for the sections and inside Repeat and If.
+  _stepList(key, list, addLabel) {
+    const box = el("div");
+    const draw = (openIndex) => box.replaceChildren(...list.map((step, i) => this._stepPanel(key, list, step, i, draw, i === openIndex)));
+    draw(list.length === 1 ? 0 : -1);
+    return el("div", {}, box,
+      el("ha-button", { class: "add", appearance: "filled", variant: "neutral", size: "small", onclick: () => { list.push(clone(BLANK[key])); draw(list.length - 1); } },
         el("ha-svg-icon", { slot: "start", ".path": MDI.plus }), addLabel));
   }
 
@@ -575,20 +610,46 @@ class CompanionPanel extends HTMLElement {
     const fill = () => {
       const refreshHeader = () => { panel.header = this._stepSummary(key, list[i]); };
       const form = this._form(this._stepSchema(key, step), CompanionPanel._toForm(step), (v) => {
-        if (v.type !== step.type) { list[i] = { type: v.type, target: {}, ...(key === "conditions" ? { match: "any", states: [] } : {}) }; redraw(i); return; }
+        if (v.type !== step.type) {
+          list[i] = v.type === "repeat" ? { type: "repeat", repeat: "forever", conditions: [], actions: [{ type: "delay", seconds: 1 }] }
+            : v.type === "if" ? { type: "if", conditions: [clone(BLANK.conditions)], actions: [], else: [] }
+            : { type: v.type, target: {}, ...(key === "conditions" ? { match: "any", states: [] } : {}) };
+          redraw(i); return;
+        }
+        const nested = step.type === "repeat" || step.type === "if" ? { conditions: step.conditions, actions: step.actions, else: step.else } : null;
         const s = CompanionPanel._fromForm(v);
         const singleBefore = this._stepSchema(key, step).length;
         Object.keys(step).forEach((k) => delete step[k]);
         Object.assign(step, s);
+        if (nested) { Object.assign(step, nested); delete step.target; delete step.pools; if (step.type === "if") delete step.repeat; }
         if (preview) preview.textContent = this._previewText(step.target);
         refreshHeader();
         if (this._stepSchema(key, step).length !== singleBefore || (key === "triggers" && step.type === "state")) form.schema = this._stepSchema(key, step);
+        if (step.type === "repeat") drawNested();
       });
       const preview = ["state", "not_state", "number"].includes(step.type) ? el("p", { class: "preview", text: this._previewText(step.target) }) : null;
       const extra = [];
       if (key === "triggers" && step.type === "state") extra.push(el("p", { class: "hint", text: "With several entities, any of them starts a run. Changes to or from “unavailable” / “unknown” are ignored unless you choose them in From or To." }));
-      if (step.type === "code") extra.push(el("p", { class: "hint", text: "NetDaemon compiles all automations together: a mistake in C# stops all of them until it is fixed. Companion then shows the error at the top." }));
-      body.replaceChildren(...[form, preview, ...extra, ...(key === "actions" && step.type === "service" ? this._serviceFields(step, refreshHeader) : [])].filter(Boolean));
+      if (step.type === "code") extra.push(el("p", { class: "hint", text: "Only C# needs NetDaemon to restart (and compile) when you apply it; everything else applies within seconds. NetDaemon compiles all C# together: a mistake stops all automations until it is fixed, and Companion shows the error at the top. In long loops, use “await run.Wait(...)” or check “run.Alive”, so Stop and the kill switch can end them." }));
+      const nestedBox = el("div");
+      const drawNested = () => {
+        if (step.type === "repeat") {
+          step.actions = step.actions || []; step.conditions = step.conditions || [];
+          nestedBox.replaceChildren(...[
+            step.repeat === "while" || step.repeat === "until" ? el("div", { class: "nested" }, el("h4", { text: step.repeat === "while" ? "While all of these hold" : "Until all of these hold" }), this._stepList("conditions", step.conditions, "Add condition")) : null,
+            el("div", { class: "nested" }, el("h4", { text: "Steps to repeat" }), this._stepList("actions", step.actions, "Add step")),
+            el("p", { class: "hint", text: "A loop needs a Wait inside. Each round takes at least 0.1 s, and only the first rounds are shown in full in the Timeline. Turn off the automation's switch, or press Stop, to end it." }),
+          ].filter(Boolean));
+        } else if (step.type === "if") {
+          step.conditions = step.conditions || []; step.actions = step.actions || []; step.else = step.else || [];
+          nestedBox.replaceChildren(
+            el("div", { class: "nested" }, el("h4", { text: "If all of these hold" }), this._stepList("conditions", step.conditions, "Add condition")),
+            el("div", { class: "nested" }, el("h4", { text: "Then" }), this._stepList("actions", step.actions, "Add step")),
+            el("div", { class: "nested" }, el("h4", { text: "Else" }), this._stepList("actions", step.else, "Add step")));
+        }
+      };
+      drawNested();
+      body.replaceChildren(...[form, preview, ...extra, nestedBox, ...(key === "actions" && step.type === "service" ? this._serviceFields(step, refreshHeader) : [])].filter(Boolean));
     };
     fill();
     panel.append(body);
@@ -598,7 +659,7 @@ class CompanionPanel extends HTMLElement {
   // Home Assistant's own action picker (with its target and data fields), plus pools as extra targets.
   _serviceFields(s, onChange) {
     s.target = s.target || {};
-    const haTarget = {}; for (const k of TARGET_KEYS) if (s.target[k]?.length) haTarget[k] = s.target[k];
+    const haTarget = cleanTarget(s.target);
     const out = [];
     const sc = this._live_(el("ha-service-control", { ".hass": this._hass, ".value": { action: s.service || "", target: haTarget, data: s.data || {} }, ".narrow": !!this._narrow, ".showAdvanced": true }));
     sc.addEventListener("value-changed", (ev) => {
@@ -607,7 +668,7 @@ class CompanionPanel extends HTMLElement {
       sc.value = v;
       s.service = v.action || v.service || "";
       const pools = s.target.pool_id;
-      s.target = {}; for (const k of TARGET_KEYS) { const x = v.target?.[k]; if (x != null && (!Array.isArray(x) || x.length)) s.target[k] = Array.isArray(x) ? x : [x]; }
+      s.target = cleanTarget(v.target);
       if (pools?.length) s.target.pool_id = pools;
       s.data = v.data && Object.keys(v.data).length ? v.data : undefined;
       onChange();
@@ -637,6 +698,10 @@ class CompanionPanel extends HTMLElement {
     this._refreshBanners();
   }
   _close() { this._editing = null; this._render(); }
+  async _command(command, id) {
+    await this.ws({ type: "companion/command", command, automation: id });
+    this._toast(command === "stop" ? "Stopped whatever it was doing. It still reacts to its triggers; turn off its switch to pause it." : "Started a run. See it in the Timeline.");
+  }
 
   _delete(kind, id, name) {
     this._modal(`Delete ${kind}?`, el("p", { text: `“${name}” will be deleted. Export it first if you may want it back.` }),
@@ -656,7 +721,8 @@ class CompanionPanel extends HTMLElement {
     const r = await this.ws({ type: "companion/preview", kind, item });
     this._modal("Preview", ...(r.problems || []).map((p) => this._alert("error", p)),
       el("h3", { text: "File (.yaml)" }), el("pre", { class: "code", text: r.yaml }),
-      r.csharp ? el("h3", { text: "Generated NetDaemon code (.cs)" }) : null, r.csharp ? el("pre", { class: "code", text: r.csharp }) : null);
+      r.model ? el("h3", { text: "What NetDaemon runs (model.json)" }) : null, r.model ? el("pre", { class: "code", text: r.model }) : null,
+      r.csharp ? el("h3", { text: "C# compiled by NetDaemon (Code.cs)" }) : null, r.csharp ? el("pre", { class: "code", text: r.csharp }) : null);
   }
 
   async _export(kind, id) {

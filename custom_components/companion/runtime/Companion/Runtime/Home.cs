@@ -26,6 +26,9 @@ public interface IHome
     /// <summary>Every entity with its area, device, floor and labels (for areas, labels and pools).</summary>
     IReadOnlyList<EntityInfo> AllEntities();
 
+    /// <summary>Commands from the Companion panel (Stop, Run now).</summary>
+    IObservable<CompanionCommand> Commands { get; }
+
     /// <summary>Call a service on entity ids, e.g. ("light", "turn_on", ["light.porch"], { brightness_pct: 40 }).</summary>
     void CallService(string domain, string service, IReadOnlyList<string> entityIds, IReadOnlyDictionary<string, object?>? data);
 }
@@ -47,9 +50,16 @@ public sealed class HaHome : IHome
         _ha = ha;
         _runner = services?.GetService(typeof(IHomeAssistantRunner)) as IHomeAssistantRunner;
         StateChanges = ha.StateAllChanges().Select(c => new StateChangeInfo(c.Entity.EntityId, c.Old?.State, c.New?.State));
+        Commands = ha.Events.Filter<CommandEvent>("companion_command")
+            .Select(e => new CompanionCommand(e.Data?.command, e.Data?.automation));
     }
 
     public IObservable<StateChangeInfo> StateChanges { get; }
+
+    public IObservable<CompanionCommand> Commands { get; }
+
+    // The event's data as Home Assistant sends it (snake_case keys).
+    private sealed record CommandEvent(string? command, string? automation);
 
     public string? State(string entityId) => _ha.Entity(entityId).State;
 

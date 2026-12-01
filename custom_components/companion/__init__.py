@@ -18,6 +18,7 @@ from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
 
 from . import generator
@@ -28,6 +29,7 @@ from .supervisor import Supervisor, SupervisorError
 _LOGGER = logging.getLogger(__name__)
 FRONTEND = pathlib.Path(__file__).parent / "frontend"
 KIND = vol.In(["automation", "pool"])
+PLATFORMS = ["switch"]
 
 
 class Companion:
@@ -39,16 +41,63 @@ class Companion:
         self.store = Store(pathlib.Path(hass.config.path(BASE_FOLDER)))
         self.supervisor = Supervisor(hass)
         self.last_deploy: dict[str, Any] = {}
+        self.add_switches = None  # set by the switch platform
+        self.switches: dict[str | None, Any] = {}
+
+    # ---- kill switches
+
+    async def sync_switches(self) -> None:
+        """One kill switch per automation (plus one for all); removed with the automation."""
+        if self.add_switches is None:
+            return
+        from .switch import KillSwitch
+
+        automations = await self.hass.async_add_executor_job(self.store.list_automations)
+        wanted = {a["id"]: a for a in automations if not a.get("broken")}
+        new = []
+        if None not in self.switches:
+            self.switches[None] = KillSwitch(self, None, "All automations", True)
+            new.append(self.switches[None])
+        for aid, a in wanted.items():
+            if aid in self.switches:
+                self.switches[aid].rename(a["name"])
+            else:
+                self.switches[aid] = KillSwitch(self, aid, a["name"], a.get("enabled", True))
+                new.append(self.switches[aid])
+        if new:
+            self.add_switches(new)
+        registry = er.async_get(self.hass)
+        for aid in [k for k in self.switches if k is not None and k not in wanted]:
+            entity = self.switches.pop(aid)
+            if entity.entity_id and registry.async_get(entity.entity_id):
+                registry.async_remove(entity.entity_id)
+
+    def switch_ids(self) -> tuple[dict[str, str], str | None]:
+        """Kill switch entity ids: (automation id -> entity id, the 'all' switch)."""
+        registry = er.async_get(self.hass)
+        out = {}
+        for aid in self.switches:
+            entity_id = registry.async_get_entity_id("switch", DOMAIN, f"automation_{aid}" if aid else "all")
+            if aid and entity_id:
+                out[aid] = entity_id
+        return out, registry.async_get_entity_id("switch", DOMAIN, "all")
+
+    # ---- pending changes and applying them
 
     async def pending(self) -> list[dict]:
-        return await self.hass.async_add_executor_job(self.store.pending)
+        switches, kill_all = self.switch_ids()
+        return await self.hass.async_add_executor_job(self.store.pending, switches, kill_all)
 
     async def deploy(self, reason: str, restart: bool = True) -> dict[str, Any]:
-        result = dataclasses.asdict(await self.hass.async_add_executor_job(self.store.deploy, reason))
+        """Write the changes to NetDaemon's folder. NetDaemon picks up model.json by itself within seconds;
+        it is only restarted when compiled C# (a C# block or a Companion update) changed."""
+        switches, kill_all = self.switch_ids()
+        result = dataclasses.asdict(await self.hass.async_add_executor_job(self.store.deploy, reason, False, switches, kill_all))
         result["restart"] = None
+        result["needs_restart"] = Store.needs_restart(result["changed"])
         if result["changed"]:
             _LOGGER.info("%s: %d file(s) changed in %s", reason, len(result["changed"]), NETDAEMON_FOLDER)
-            if restart and self.supervisor.available:
+            if restart and result["needs_restart"] and self.supervisor.available:
                 try:
                     result["restart"] = {"ok": True, "message": await self.supervisor.restart()}
                 except SupervisorError as e:
@@ -78,15 +127,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         config={"version": companion.version},
     )
     _register_commands(hass)
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # Nothing is written to NetDaemon's folder here: a Companion update shows up as a pending change.
     hass.async_create_task(companion.pending())
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     frontend.async_remove_panel(hass, PANEL_URL_PATH)
     hass.data.pop(DOMAIN, None)
-    return True
+    return ok
 
 
 def _companion(hass: HomeAssistant) -> Companion:
@@ -100,7 +151,7 @@ def _register_commands(hass: HomeAssistant) -> None:
     hass.data[f"{DOMAIN}_commands"] = True
     for command in (
         ws_status, ws_netdaemon, ws_netdaemon_action, ws_netdaemon_log, ws_list, ws_get, ws_save, ws_delete,
-        ws_export, ws_import, ws_preview, ws_traces, ws_traces_clear, ws_manifest, ws_pending, ws_apply,
+        ws_export, ws_import, ws_preview, ws_traces, ws_traces_clear, ws_manifest, ws_pending, ws_apply, ws_command,
     ):
         websocket_api.async_register_command(hass, command)
 
@@ -159,9 +210,14 @@ async def ws_netdaemon_log(hass, connection, msg):
 @websocket_api.require_admin
 @websocket_api.async_response
 async def ws_list(hass, connection, msg):
-    store = _companion(hass).store
-    func = store.list_automations if msg["kind"] == "automation" else store.list_pools
-    connection.send_result(msg["id"], await _run(hass, func))
+    c = _companion(hass)
+    func = c.store.list_automations if msg["kind"] == "automation" else c.store.list_pools
+    items = await _run(hass, func)
+    if msg["kind"] == "automation":
+        switches, _ = c.switch_ids()
+        for a in items:
+            a["switch"] = switches.get(a["id"])
+    connection.send_result(msg["id"], items)
 
 
 @websocket_api.websocket_command({vol.Required("type"): "companion/get", vol.Required("kind"): KIND, vol.Required("item_id"): str})
@@ -193,6 +249,8 @@ async def ws_save(hass, connection, msg):
     if problems:
         connection.send_result(msg["id"], {"ok": False, "problems": problems, "item": item})
         return
+    if msg["kind"] == "automation":
+        await c.sync_switches()
     connection.send_result(msg["id"], {"ok": True, "item": item, "pending": await c.pending()})
 
 
@@ -205,6 +263,7 @@ async def ws_delete(hass, connection, msg):
     if problems:
         connection.send_result(msg["id"], {"ok": False, "problems": problems})
         return
+    await c.sync_switches()
     connection.send_result(msg["id"], {"ok": True, "pending": await c.pending()})
 
 
@@ -222,6 +281,7 @@ async def ws_export(hass, connection, msg):
 async def ws_import(hass, connection, msg):
     c = _companion(hass)
     imported, problems = await _run(hass, c.store.import_text, msg["text"])
+    await c.sync_switches()
     connection.send_result(msg["id"], {"ok": bool(imported) and not problems, "imported": imported, "problems": problems, "pending": await c.pending()})
 
 
@@ -234,12 +294,15 @@ async def ws_preview(hass, connection, msg):
     if msg["kind"] == "automation":
         d = generator.normalize(msg["item"])
         problems = generator.validate(d, pools)
-        code = "" if problems else generator.generate(d)
+        runs = None if problems else generator.model_automation(d)
+        code = "" if problems or not generator.code_blocks(d) else generator.generate_code([d])
     else:
         d = generator.normalize_pool(msg["item"])
         problems = generator.validate_pool(d, pools | {d["id"]})
-        code = "" if problems else generator.generate_pools([d])
-    connection.send_result(msg["id"], {"problems": problems, "yaml": Store.dump(d), "csharp": code})
+        runs = None if problems else generator.model_pool(d)
+        code = ""
+    import json
+    connection.send_result(msg["id"], {"problems": problems, "yaml": Store.dump(d), "model": json.dumps(runs, indent=2, ensure_ascii=False) if runs else "", "csharp": code})
 
 
 @websocket_api.websocket_command({
@@ -275,6 +338,17 @@ async def ws_manifest(hass, connection, msg):
 async def ws_pending(hass, connection, msg):
     c = _companion(hass)
     connection.send_result(msg["id"], {"pending": await c.pending(), "problems": c.store.problems})
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "companion/command", vol.Required("command"): vol.In(["stop", "run"]), vol.Required("automation"): str,
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_command(hass, connection, msg):
+    """Stop or run an automation now; NetDaemon's Companion runtime listens for this event."""
+    hass.bus.async_fire("companion_command", {"command": msg["command"], "automation": msg["automation"]})
+    connection.send_result(msg["id"], {"ok": True})
 
 
 @websocket_api.websocket_command({vol.Required("type"): "companion/apply"})

@@ -8,10 +8,11 @@ using Companion.Tracing;
 namespace Companion.Runtime;
 
 /// <summary>One run of an automation: condition checks and actions, each recorded in the trace.</summary>
-public sealed class AutomationRun
+public sealed class AutomationRun : IDisposable
 {
     private readonly IHome _home;
     private readonly IScheduler _scheduler;
+    private readonly CancellationTokenSource _stop = new();
 
     internal AutomationRun(IHome home, IScheduler scheduler, TraceRun trace, bool dryRun)
     {
@@ -23,6 +24,39 @@ public sealed class AutomationRun
 
     public TraceRun Trace { get; }
     public bool DryRun { get; }
+
+    /// <summary>Cancelled when the run is stopped (kill switch, Stop button, restart mode).</summary>
+    public CancellationToken Token => _stop.Token;
+
+    /// <summary>False once the run was stopped. Check it in long C# loops: <c>while (run.Alive) { ... }</c>.</summary>
+    public bool Alive => !_stop.IsCancellationRequested;
+
+    /// <summary>Why the run was stopped, if it was.</summary>
+    public string? StopReason { get; private set; }
+
+    internal IScheduler Scheduler => _scheduler;
+
+    /// <summary>Stop the run at its next step or wait.</summary>
+    public void Stop(string reason)
+    {
+        StopReason ??= reason;
+        try
+        {
+            _stop.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // already finished
+        }
+    }
+
+    /// <summary>Throws when the run was stopped, ending it cleanly.</summary>
+    public void ThrowIfStopped() => _stop.Token.ThrowIfCancellationRequested();
+
+    /// <summary>Wait, but stop right away when the run is stopped. For C# loops: <c>await run.Wait(TimeSpan.FromSeconds(5));</c>.</summary>
+    public Task Wait(TimeSpan time) => Delay(time);
+
+    public void Dispose() => _stop.Dispose();
 
     /// <summary>Current state of an entity, for C# blocks.</summary>
     public string? State(string entityId) => _home.State(entityId);
@@ -139,6 +173,7 @@ public sealed class AutomationRun
             throw new ArgumentException($"'{service}' is not a service like light.turn_on", nameof(service));
         }
 
+        ThrowIfStopped();
         var domain = service[..dot];
         var ids = target.IsEmpty ? [] : TargetResolver.Resolve(target, _home);
         var forDomain = ids.Where(id => TargetResolver.DomainOf(id) == domain).ToList();
@@ -168,8 +203,21 @@ public sealed class AutomationRun
     /// <summary>Wait before the next action.</summary>
     public async Task Delay(TimeSpan time)
     {
+        ThrowIfStopped();
         Trace.Note(null, $"Waiting {CompanionAutomation.Describe(time)}");
-        await Observable.Timer(time, _scheduler).ToTask().ConfigureAwait(false);
+        await Sleep(time).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Wait on the automation's scheduler without tracing. The run continues right when the timer fires
+    /// (not later on another thread), so loops keep their pace; stopping the run ends the wait at once.
+    /// </summary>
+    internal async Task Sleep(TimeSpan time)
+    {
+        var done = new TaskCompletionSource();
+        using var stop = _stop.Token.Register(() => done.TrySetCanceled(_stop.Token));
+        using var timer = _scheduler.Schedule(time, () => done.TrySetResult());
+        await done.Task.ConfigureAwait(false);
     }
 
     internal static double? ParseNumber(string? state) =>

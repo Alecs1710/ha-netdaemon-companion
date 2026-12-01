@@ -14,28 +14,90 @@ namespace Companion.Runtime;
 /// shows what fired, what each condition saw and what was done.
 /// </summary>
 /// <remarks>
-/// A trigger that fires while a run is still busy (e.g. in a delay) is skipped and traced as such,
-/// like Home Assistant's "single" mode.
+/// What happens when a trigger fires while a run is still busy (e.g. waiting) depends on <see cref="Mode"/>,
+/// like Home Assistant's automation modes. A paused automation (kill switch off) ignores its triggers.
 /// </remarks>
 public abstract class CompanionAutomation : IDisposable
 {
+    /// <summary>At most this many runs wait in "queued" or run at once in "parallel".</summary>
+    public const int MaxRuns = 10;
     private static readonly string[] Missing = ["unavailable", "unknown"];
     private readonly List<IDisposable> _subscriptions = [];
+    private readonly List<AutomationRun> _active = [];
+    private Task _queueTail = Task.CompletedTask; // queued mode: each run waits for the one before it
     private readonly Lock _gate = new();
-    private bool _running;
+    private int _waiting;
     private bool _disposed;
 
-    protected CompanionAutomation(IHome home, IScheduler scheduler, ILogger? log, string name, bool dryRun, TraceHub? hub = null)
+    protected CompanionAutomation(IHome home, IScheduler scheduler, ILogger? log, string name, bool dryRun, TraceHub? hub = null, RunMode mode = RunMode.Single)
     {
         Home = home;
         Scheduler = scheduler;
         Name = name;
         DryRun = dryRun;
+        Mode = mode;
         Tracer = (hub ?? TraceHub.Default).For(name, log);
         Pools.Use(home);
     }
 
     public string Name { get; }
+
+    public RunMode Mode { get; }
+
+    /// <summary>True while the kill switch is off: triggers are ignored and nothing runs.</summary>
+    public bool Paused { get; private set; }
+
+    /// <summary>Runs going on right now.</summary>
+    public int ActiveRuns
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _active.Count;
+            }
+        }
+    }
+
+    /// <summary>Pause (stopping what runs now) or resume. Traced, so the Timeline shows it.</summary>
+    public void SetPaused(bool paused, string reason)
+    {
+        lock (_gate)
+        {
+            if (Paused == paused)
+            {
+                return;
+            }
+
+            Paused = paused;
+        }
+
+        Tracer.Run(reason).Note(null, paused ? $"Paused: {reason}" : $"Running again: {reason}");
+        if (paused)
+        {
+            Stop(reason);
+        }
+    }
+
+    /// <summary>Stop every run going on now (they stop at their next step or wait).</summary>
+    public int Stop(string reason)
+    {
+        List<AutomationRun> runs;
+        lock (_gate)
+        {
+            runs = _active.ToList();
+        }
+
+        foreach (var r in runs)
+        {
+            r.Stop(reason);
+        }
+
+        return runs.Count;
+    }
+
+    /// <summary>Start a run now, as if a trigger fired (conditions still apply).</summary>
+    public void RunNow(string reason) => Fire(reason);
 
     /// <summary>When true, actions are traced but not executed.</summary>
     public bool DryRun { get; }
@@ -202,37 +264,87 @@ public abstract class CompanionAutomation : IDisposable
             _subscriptions.Clear();
         }
 
+        Stop("the automation was replaced or removed");
         GC.SuppressFinalize(this);
     }
 
-    /// <summary>Start a run for <paramref name="trigger"/>; skipped when one is already busy.</summary>
+    /// <summary>Start a run for <paramref name="trigger"/>, following <see cref="Mode"/>.</summary>
     protected void Fire(string trigger)
     {
+        AutomationRun run;
+        List<AutomationRun> restart = [];
+        Task before = Task.CompletedTask;
+        TaskCompletionSource? turn = null;
         lock (_gate)
         {
-            if (_disposed)
+            if (_disposed || Paused)
             {
                 return;
             }
 
-            if (_running)
+            var skip = Mode switch
             {
-                Tracer.Run(trigger).Trigger($"{trigger} (skipped: the previous run is still busy)");
+                RunMode.Single when _active.Count > 0 => "the previous run is still busy",
+                RunMode.Queued when _waiting >= MaxRuns => $"{MaxRuns} runs are already waiting",
+                RunMode.Parallel when _active.Count >= MaxRuns => $"{MaxRuns} runs are already going",
+                _ => null,
+            };
+            if (skip is not null)
+            {
+                Tracer.Run(trigger).Trigger($"{trigger} (skipped: {skip})");
                 return;
             }
 
-            _running = true;
+            if (Mode == RunMode.Restart)
+            {
+                restart = _active.ToList();
+            }
+
+            run = new AutomationRun(Home, Scheduler, Tracer.Run(trigger), DryRun);
+            _active.Add(run);
+            if (Mode == RunMode.Queued)
+            {
+                _waiting++;
+                before = _queueTail;
+                turn = new TaskCompletionSource();
+                _queueTail = turn.Task;
+            }
         }
 
-        _ = RunAsync(trigger);
+        // Stopped outside the lock: a stopped run finishes (and leaves _active) right away.
+        foreach (var r in restart)
+        {
+            r.Stop("restarted by a new trigger");
+        }
+
+        _ = RunAsync(trigger, run, before, turn);
     }
 
-    private async Task RunAsync(string trigger)
+    private async Task RunAsync(string trigger, AutomationRun run, Task before, TaskCompletionSource? turn)
     {
-        var run = new AutomationRun(Home, Scheduler, Tracer.Run(trigger), DryRun);
+        var queued = turn is not null;
+        var holding = false;
         try
         {
             run.Trace.Trigger(trigger);
+            if (queued)
+            {
+                if (!before.IsCompleted)
+                {
+                    // Resume as soon as the previous run ends (inline, like waits), or when this one is stopped.
+                    var go = new TaskCompletionSource();
+                    using var stop = run.Token.Register(() => go.TrySetCanceled(run.Token));
+                    _ = before.ContinueWith(_ => go.TrySetResult(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                    await go.Task.ConfigureAwait(false);
+                }
+
+                holding = true;
+                lock (_gate)
+                {
+                    _waiting--;
+                }
+            }
+
             if (!Conditions(run))
             {
                 run.Trace.Note(null, "Stopped: not all conditions were met");
@@ -242,16 +354,39 @@ public abstract class CompanionAutomation : IDisposable
             await Actions(run).ConfigureAwait(false);
             run.Trace.Note(null, DryRun ? "Done (dry run: nothing was changed)" : "Done");
         }
+        catch (OperationCanceledException) when (run.Token.IsCancellationRequested)
+        {
+            run.Trace.Quiet = false;
+            run.Trace.Note(null, $"Stopped: {run.StopReason ?? "stopped"}");
+        }
         catch (Exception e)
         {
+            run.Trace.Quiet = false;
             run.Trace.Error(null, e);
         }
         finally
         {
+            if (queued && !holding)
+            {
+                // Stopped while waiting: the next run must still wait for the one before this.
+                _ = before.ContinueWith(_ => turn!.TrySetResult(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
+            else
+            {
+                turn?.TrySetResult();
+            }
+
             lock (_gate)
             {
-                _running = false;
+                if (queued && !holding)
+                {
+                    _waiting--;
+                }
+
+                _active.Remove(run);
             }
+
+            run.Dispose();
         }
     }
 
@@ -272,12 +407,12 @@ public abstract class CompanionAutomation : IDisposable
     /// <summary>Whether a target covers an entity; plain entity lists are checked without the registry.</summary>
     private bool Covers(Target target, string entityId)
     {
-        if (target.Entities.Contains(entityId) && (target.Domains.Count == 0 || target.Domains.Contains(TargetResolver.DomainOf(entityId))))
+        if (target.Except is null && target.Entities.Contains(entityId) && (target.Domains.Count == 0 || target.Domains.Contains(TargetResolver.DomainOf(entityId))))
         {
             return true;
         }
 
-        if (target.Areas.Count + target.Devices.Count + target.Floors.Count + target.Labels.Count + target.Pools.Count == 0)
+        if (target.Except is null && target.Areas.Count + target.Devices.Count + target.Floors.Count + target.Labels.Count + target.Pools.Count == 0)
         {
             return false;
         }
@@ -301,4 +436,20 @@ public abstract class CompanionAutomation : IDisposable
     };
 
     internal static string Num(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
+}
+
+/// <summary>What happens when a trigger fires while a run is still busy.</summary>
+public enum RunMode
+{
+    /// <summary>The new trigger is skipped.</summary>
+    Single,
+
+    /// <summary>The busy run stops and a new one starts.</summary>
+    Restart,
+
+    /// <summary>The new run waits for the busy one to finish.</summary>
+    Queued,
+
+    /// <summary>Both run at the same time.</summary>
+    Parallel,
 }

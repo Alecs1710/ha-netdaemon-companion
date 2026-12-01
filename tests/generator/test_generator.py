@@ -45,38 +45,42 @@ class ValidateTests(unittest.TestCase):
         self.assertEqual("washer_done_2", generator.normalize({"name": "Washer done #2!"})["id"])
 
 
-class GenerateTests(unittest.TestCase):
-    def test_strings_are_escaped(self):
-        src = generator.generate(automation(name='He said "hi" \\ bye\nnow'))
-        self.assertIn(r'"He said \"hi\" \\ bye\nnow"', src)
-
-    def test_declares_reads_and_writes_for_the_map(self):
-        src = generator.generate(automation())
-        self.assertIn('reads: new string[] { "binary_sensor.door" }', src)
-        self.assertIn('writes: new string[] { "light.porch" }', src)
-
-    def test_conditions_are_all_evaluated(self):
-        src = generator.generate(automation(conditions=[
-            {"type": "state", "target": {"entity_id": ["input_boolean.a"]}, "states": ["on"]},
-            {"type": "number", "target": {"area_id": ["salon"]}, "match": "all", "below": 3}]))
-        self.assertIn("run.All(", src)
-        self.assertIn('run.StateIs(Target.Of(entities: new string[] { "input_boolean.a" }), all: false, "on")', src)
-        self.assertIn('run.NumberIn(Target.Of(areas: new string[] { "salon" }), all: true, above: null, below: 3.0)', src)
+class ModelTests(unittest.TestCase):
+    def test_model_is_plain_data_with_reads_and_writes(self):
+        m = generator.model_automation(automation(name='He said "hi"', dry_run=True, mode="restart"), switch="switch.companion_x")
+        self.assertEqual({"id": "he_said_hi", "name": 'He said "hi"', "dry_run": True, "mode": "restart", "switch": "switch.companion_x"},
+                         {k: m[k] for k in ("id", "name", "dry_run", "mode", "switch")})
+        self.assertEqual(["binary_sensor.door"], m["reads"])
+        self.assertEqual(["light.porch"], m["writes"])
+        self.assertEqual({"type": "state", "target": {"entity_id": ["binary_sensor.door"]}, "from": None, "to": "on", "for": None}, m["triggers"][0])
 
     def test_data_values_keep_their_types(self):
-        src = generator.generate(automation(actions=[{
-            "type": "service", "service": "light.turn_on", "target": {"entity_id": ["light.porch"]},
-            "data": {"brightness_pct": 40, "transition": 2.5, "flash": False, "rgb_color": [1, 2, 3], "effect": None}}]))
-        self.assertIn('["brightness_pct"] = 40', src)
-        self.assertIn('["transition"] = 2.5', src)
-        self.assertIn('["flash"] = false', src)
-        self.assertIn('["rgb_color"] = new object?[] { 1, 2, 3 }', src)
-        self.assertIn('["effect"] = null', src)
+        data = {"brightness_pct": 40, "transition": 2.5, "flash": False, "rgb_color": [1, 2, 3], "effect": None}
+        m = generator.model_automation(automation(actions=[{"type": "service", "service": "light.turn_on", "target": {"entity_id": ["light.porch"]}, "data": data}]))
+        self.assertEqual(data, m["actions"][0]["data"])
 
-    def test_dry_run_and_app_id(self):
-        src = generator.generate(automation(dry_run=True))
-        self.assertIn("dryRun: true", src)
-        self.assertIn('[NetDaemonApp(Id = "companion.porch_light")]', src)
+    def test_code_blocks_get_stable_keys_and_one_compiled_file(self):
+        a = automation(conditions=[{"type": "code", "code": "run.Number(\"sensor.x\") > 3"}],
+                       actions=[{"type": "repeat", "repeat": "forever", "actions": [{"type": "code", "label": "Tick", "code": "await run.Wait(TimeSpan.FromSeconds(1));"}]}])
+        self.assertEqual([], generator.validate(a))
+        m = generator.model_automation(a)
+        key = m["actions"][0]["actions"][0]["key"]
+        self.assertEqual(generator.code_key("action", "await run.Wait(TimeSpan.FromSeconds(1));"), key)
+        src = generator.generate_code([a])
+        self.assertIn(f'actions["{key}"] = async (run, Ha) =>', src)
+        self.assertIn(f'conditions["{m["conditions"][0]["key"]}"] = (run, Ha) => (', src)
+        # Moving or editing other steps keeps the key, so only changed C# needs a restart.
+        self.assertEqual(key, generator.model_automation({**a, "name": "Other"})["actions"][0]["actions"][0]["key"])
+
+    def test_loops_need_a_wait_and_if_needs_conditions(self):
+        busy = automation(actions=[{"type": "repeat", "repeat": "forever", "actions": [{"type": "service", "service": "light.toggle", "target": {"entity_id": ["light.a"]}}]}])
+        self.assertIn("Action 1: a loop needs a Wait inside (or C# that waits), or it would run as fast as it can.", generator.validate(busy))
+        ok = automation(actions=[{"type": "repeat", "repeat": "until", "conditions": [{"type": "state", "target": {"entity_id": ["light.a"]}, "states": ["on"]}],
+                                  "actions": [{"type": "delay", "seconds": 1}]}])
+        self.assertEqual([], generator.validate(ok))
+        self.assertIn("Action 1: add the conditions to check.", generator.validate(automation(actions=[{"type": "if", "actions": [{"type": "delay", "seconds": 1}]}])))
+        nested = automation(actions=[{"type": "if", "conditions": [{"type": "time", "after": "22:00", "before": "07:00"}], "actions": [{"type": "service", "service": "bad"}]}])
+        self.assertIn("Action 1 › yes › Action 1: choose an action (like light.turn_on).", generator.validate(nested))
 
 
 class TargetAndPoolTests(unittest.TestCase):
@@ -86,16 +90,16 @@ class TargetAndPoolTests(unittest.TestCase):
         self.assertEqual({"entity_id": ["light.a"]}, d["triggers"][0]["target"])
         self.assertEqual({"entity_id": ["light.b"]}, d["actions"][0]["target"])
 
-    def test_targets_with_areas_and_pools_are_generated_and_declared(self):
-        src = generator.generate(automation(actions=[{"type": "service", "service": "light.turn_off",
-                                                      "target": {"area_id": ["salon"], "pool_id": ["night"]}}]))
-        self.assertIn('Target.Of(areas: new string[] { "salon" }, pools: new string[] { "night" })', src)
-        self.assertIn('writes: new string[] { "area:salon", "pool:night" }', src)
+    def test_targets_with_areas_pools_and_exclusions(self):
+        m = generator.model_automation(automation(actions=[{"type": "service", "service": "light.turn_off",
+                                                            "target": {"area_id": ["salon"], "pool_id": ["night"], "exclude": {"entity_id": ["light.tv"]}}}]))
+        self.assertEqual({"area_id": ["salon"], "pool_id": ["night"], "exclude": {"entity_id": ["light.tv"]}}, m["actions"][0]["target"])
+        self.assertEqual(["area:salon", "pool:night"], m["writes"])
 
     def test_duration_selector_values_are_seconds(self):
-        src = generator.generate(automation(triggers=[{"type": "state", "target": {"entity_id": ["light.a"]},
-                                                       "for": {"hours": 1, "minutes": 2, "seconds": 3}}]))
-        self.assertIn("TimeSpan.FromSeconds(3723.0)", src)
+        m = generator.model_automation(automation(triggers=[{"type": "state", "target": {"entity_id": ["light.a"]},
+                                                             "for": {"hours": 1, "minutes": 2, "seconds": 3}}]))
+        self.assertEqual(3723.0, m["triggers"][0]["for"])
 
     def test_pools_validate_and_generate(self):
         self.assertEqual([], generator.validate_pool({"name": "Lights", "target": {"area_id": ["salon"]}, "domains": ["light"]}))
@@ -105,8 +109,8 @@ class TargetAndPoolTests(unittest.TestCase):
         self.assertIn("Leave out 1: a pool cannot contain itself.",
                       generator.validate_pool({"id": "a", "name": "A", "include": [{"target": {"area_id": ["x"]}}], "exclude": [{"target": {"pool_id": ["a"]}}]}, pools={"a"}))
         # An older pool (one target + domains) becomes one include row.
-        src = generator.generate_pools([{"id": "lights", "name": "Lights", "target": {"area_id": ["salon"]}, "domains": ["light"]}])
-        self.assertIn('pools["lights"] = new PoolDefinition("Lights", new Target[] { Target.Of(areas: new string[] { "salon" }, domains: new string[] { "light" }) }, Array.Empty<Target>());', src)
+        m = generator.model_pool({"id": "lights", "name": "Lights", "target": {"area_id": ["salon"]}, "domains": ["light"]})
+        self.assertEqual({"id": "lights", "name": "Lights", "include": [{"area_id": ["salon"], "only": ["light"]}], "exclude": []}, m)
 
     def test_pools_have_several_rows_and_exclusions(self):
         pool = generator.normalize_pool({"name": "Mix", "include": [
@@ -115,10 +119,9 @@ class TargetAndPoolTests(unittest.TestCase):
         ], "exclude": [{"target": {"entity_id": ["light.salon_lamp"]}}]})
         self.assertEqual(["other"], generator.pool_references(pool))
         self.assertEqual([], generator.validate_pool(pool, pools={"other", "mix"}))
-        src = generator.generate_pools([pool])
-        self.assertIn('new PoolDefinition("Mix", new Target[] { Target.Of(areas: new string[] { "salon" }, domains: new string[] { "light" }), '
-                      'Target.Of(areas: new string[] { "kitchen" }, pools: new string[] { "other" }) }, '
-                      'new Target[] { Target.Of(entities: new string[] { "light.salon_lamp" }) });', src)
+        m = generator.model_pool(pool)
+        self.assertEqual([{"area_id": ["salon"], "only": ["light"]}, {"area_id": ["kitchen"], "pool_id": ["other"]}], m["include"])
+        self.assertEqual([{"entity_id": ["light.salon_lamp"]}], m["exclude"])
         renamed = generator.rename_pool_references(pool, {"other": "other_2"})
         self.assertEqual(["other_2"], generator.pool_references(renamed))
 

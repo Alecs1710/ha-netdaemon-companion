@@ -58,7 +58,8 @@ CS_TARGET_ARGS = {"entity_id": "entities", "device_id": "devices", "area_id": "a
 
 TRIGGERS = ("state", "number", "time", "interval", "startup")
 CONDITIONS = ("state", "not_state", "number", "time", "code")
-ACTIONS = ("service", "delay", "code")
+ACTIONS = ("service", "delay", "code", "repeat", "if")
+REPEATS = ("forever", "while", "until", "count")
 
 
 # ---------------------------------------------------------------- C# literals
@@ -172,6 +173,11 @@ def _step_target(step):
     for legacy in as_list(step.get("entity")) + as_list(step.get("targets")):
         if legacy not in t["entity_id"]:
             t["entity_id"].append(legacy)
+    exclude = (step.get("target") or {}).get("exclude") if isinstance(step.get("target"), dict) else None
+    if isinstance(exclude, dict):
+        ex = {k: v for k, v in normalize_target(exclude).items() if v}
+        if ex:
+            t["exclude"] = ex
     return t
 
 
@@ -356,42 +362,83 @@ def validate(defn, pools=None):
         elif kind == "interval":
             duration(where, t.get("every"), required=True)
 
-    for i, c in enumerate(d["conditions"], 1):
-        where = f"Condition {i}"
-        kind = c.get("type")
-        if kind not in CONDITIONS:
-            errors.append(f"{where}: unknown type '{kind}'.")
-        elif kind in ("state", "not_state", "number"):
-            _validate_target(where, c.get("target"), errors, pools)
-            if kind == "number":
-                number_range(where, c)
-            elif not as_list(c.get("states")):
-                errors.append(f"{where}: enter at least one state.")
-        elif kind == "time":
-            if not TIME.match(str(c.get("after") or "")) or not TIME.match(str(c.get("before") or "")):
-                errors.append(f"{where}: enter times like 22:00 and 07:00.")
-        elif kind == "code":
-            if not str(c.get("code") or "").strip():
-                errors.append(f"{where}: enter a C# expression.")
+    def check_conditions(conditions, prefix):
+        for i, c in enumerate(conditions, 1):
+            where = f"{prefix}Condition {i}"
+            kind = c.get("type")
+            if kind not in CONDITIONS:
+                errors.append(f"{where}: unknown type '{kind}'.")
+            elif kind in ("state", "not_state", "number"):
+                _validate_target(where, c.get("target"), errors, pools)
+                if kind == "number":
+                    number_range(where, c)
+                elif not as_list(c.get("states")):
+                    errors.append(f"{where}: enter at least one state.")
+            elif kind == "time":
+                if not TIME.match(str(c.get("after") or "")) or not TIME.match(str(c.get("before") or "")):
+                    errors.append(f"{where}: enter times like 22:00 and 07:00.")
+            elif kind == "code":
+                if not str(c.get("code") or "").strip():
+                    errors.append(f"{where}: enter a C# expression.")
 
-    for i, a in enumerate(d["actions"], 1):
-        where = f"Action {i}"
-        kind = a.get("type")
-        if kind not in ACTIONS:
-            errors.append(f"{where}: unknown type '{kind}'.")
-        elif kind == "service":
-            if not SERVICE.match(str(a.get("service") or "")):
-                errors.append(f"{where}: choose an action (like light.turn_on).")
-            if not target_is_empty(a.get("target")):
-                _validate_target(where, a.get("target"), errors, pools)
-            if a.get("data") not in (None, "") and not isinstance(a.get("data"), dict):
-                errors.append(f"{where}: data must be a list of name: value pairs.")
-        elif kind == "delay":
-            duration(where, a.get("seconds"), required=True)
-        elif kind == "code":
-            if not str(a.get("code") or "").strip():
-                errors.append(f"{where}: enter C# statements.")
+    def check_actions(actions, prefix):
+        for i, a in enumerate(actions, 1):
+            where = f"{prefix}Action {i}"
+            kind = a.get("type")
+            if kind not in ACTIONS:
+                errors.append(f"{where}: unknown type '{kind}'.")
+            elif kind == "service":
+                if not SERVICE.match(str(a.get("service") or "")):
+                    errors.append(f"{where}: choose an action (like light.turn_on).")
+                if not target_is_empty(a.get("target")):
+                    _validate_target(where, a.get("target"), errors, pools)
+                if a.get("data") not in (None, "") and not isinstance(a.get("data"), dict):
+                    errors.append(f"{where}: data must be a list of name: value pairs.")
+            elif kind == "delay":
+                duration(where, a.get("seconds"), required=True)
+            elif kind == "code":
+                if not str(a.get("code") or "").strip():
+                    errors.append(f"{where}: enter C# statements.")
+            elif kind == "repeat":
+                how = a.get("repeat") or "forever"
+                if how not in REPEATS:
+                    errors.append(f"{where}: unknown repeat '{how}'.")
+                if how == "count":
+                    try:
+                        if int(a.get("count")) < 1:
+                            raise ValueError
+                    except (TypeError, ValueError):
+                        errors.append(f"{where}: enter how many times (1 or more).")
+                if how in ("while", "until") and not a.get("conditions"):
+                    errors.append(f"{where}: add the conditions to check.")
+                if not a.get("actions"):
+                    errors.append(f"{where}: add the steps to repeat.")
+                elif how != "count" and not _waits(a["actions"]):
+                    errors.append(f"{where}: a loop needs a Wait inside (or C# that waits), or it would run as fast as it can.")
+                check_conditions(a.get("conditions") or [], f"{where} › ")
+                check_actions(a.get("actions") or [], f"{where} › ")
+            elif kind == "if":
+                if not a.get("conditions"):
+                    errors.append(f"{where}: add the conditions to check.")
+                if not a.get("actions") and not a.get("else"):
+                    errors.append(f"{where}: add steps for yes, no, or both.")
+                check_conditions(a.get("conditions") or [], f"{where} › ")
+                check_actions(a.get("actions") or [], f"{where} › yes › ")
+                check_actions(a.get("else") or [], f"{where} › no › ")
+
+    check_conditions(d["conditions"], "")
+    check_actions(d["actions"], "")
     return errors
+
+
+def _waits(actions):
+    """Whether a list of actions (or anything inside it) waits: a delay, or C# that may wait."""
+    for a in actions:
+        if a.get("type") in ("delay", "code"):
+            return True
+        if a.get("type") in NESTED and any(_waits(a.get(k) or []) for k in ("actions", "else")):
+            return True
+    return False
 
 
 def validate_pool(defn, pools=None):
@@ -417,17 +464,9 @@ def validate_pool(defn, pools=None):
 
 # ---------------------------------------------------------------- generation
 
-def class_name(automation_id):
-    return "Automation_" + re.sub(r"[^A-Za-z0-9_]", "_", automation_id)
-
-
 def _time(value):
     h, m = TIME.match(str(value)).groups()[:2]
-    return int(h), int(m)
-
-
-def _timespan(secs):
-    return f"TimeSpan.FromSeconds({cs_number(secs)})"
+    return f"{int(h):02d}:{int(m):02d}"
 
 
 def _indent(code, spaces):
@@ -435,133 +474,159 @@ def _indent(code, spaces):
     return "\n".join(pad + line if line.strip() else "" for line in str(code).replace("\r\n", "\n").split("\n"))
 
 
-def generate(defn, source_name=None):
-    """C# source for one automation. Call validate() first."""
+def code_key(kind, code):
+    """Stable key of a C# block: its kind and text. Editing other steps never changes it."""
+    import hashlib
+    return kind[0] + hashlib.sha256(f"{kind}\n{str(code).strip()}".encode()).hexdigest()[:16]
+
+
+def _model_target(t):
+    t = t if isinstance(t, dict) else {}
+    out = {k: v for k, v in normalize_target(t).items() if v}
+    if isinstance(t.get("exclude"), dict):
+        ex = _model_target(t["exclude"])
+        if ex:
+            out["exclude"] = ex
+    if as_list(t.get("only")):
+        out["only"] = as_list(t.get("only"))
+    return out
+
+
+def _model_steps(steps, key, reads, writes):
+    out = []
+    for st in steps:
+        kind = st.get("type")
+        m = {"type": kind}
+        if "target" in st:
+            m["target"] = _model_target(st.get("target"))
+            (writes if key == "actions" else reads).extend(describe_target(st.get("target")))
+        if key == "triggers":
+            if kind == "state":
+                m["from"] = None if st.get("from") in (None, "") else str(st["from"])
+                m["to"] = None if st.get("to") in (None, "") else str(st["to"])
+            if kind == "number":
+                m["above"], m["below"] = _num(st.get("above")), _num(st.get("below"))
+            if kind in ("state", "number"):
+                m["for"] = seconds(st.get("for"))
+            if kind == "time":
+                m["at"] = _time(st["at"])
+            if kind == "interval":
+                m["every"] = seconds(st["every"])
+        elif key == "conditions":
+            if kind in ("state", "not_state"):
+                m["states"] = [str(x) for x in as_list(st.get("states"))]
+            if kind == "number":
+                m["above"], m["below"] = _num(st.get("above")), _num(st.get("below"))
+            if kind in ("state", "not_state", "number"):
+                m["match"] = st.get("match", "any")
+            if kind == "time":
+                m["after"], m["before"] = _time(st["after"]), _time(st["before"])
+            if kind == "code":
+                m["key"] = code_key("condition", st["code"])
+                m["label"] = st.get("label") or "C# condition"
+        else:
+            if kind == "service":
+                m["service"] = st["service"]
+                m["data"] = st.get("data") or {}
+                if target_is_empty(st.get("target")):
+                    m.pop("target", None)
+            if kind == "delay":
+                m["seconds"] = seconds(st["seconds"])
+            if kind == "code":
+                m["key"] = code_key("action", st["code"])
+                m["label"] = st.get("label") or "C# block"
+            if kind == "repeat":
+                m["repeat"] = st.get("repeat") or "forever"
+                if m["repeat"] == "count":
+                    m["count"] = int(st.get("count") or 1)
+                m["conditions"] = _model_steps(st.get("conditions") or [], "conditions", reads, writes)
+                m["actions"] = _model_steps(st.get("actions") or [], "actions", reads, writes)
+            if kind == "if":
+                m["conditions"] = _model_steps(st.get("conditions") or [], "conditions", reads, writes)
+                m["actions"] = _model_steps(st.get("actions") or [], "actions", reads, writes)
+                m["else"] = _model_steps(st.get("else") or [], "actions", reads, writes)
+        out.append(m)
+    return out
+
+
+def _num(v):
+    return None if v in (None, "") else float(v)
+
+
+def model_automation(defn, switch=None):
+    """What NetDaemon runs for one (valid) automation: plain JSON, read by Companion's runtime."""
     d = normalize(defn)
-    cls = class_name(d["id"])
     reads, writes = [], []
+    m = {"id": d["id"], "name": d["name"], "dry_run": d["dry_run"], "mode": d["mode"], "switch": switch}
+    for key in ("triggers", "conditions", "actions"):
+        m[key] = _model_steps(d[key], key, reads, writes)
+    m["reads"] = list(dict.fromkeys(reads))
+    m["writes"] = list(dict.fromkeys(writes))
+    return m
 
-    triggers = []
-    for t in d["triggers"]:
-        kind = t["type"]
-        if kind == "state":
-            reads.extend(describe_target(t["target"]))
-            args = [cs_target(t["target"])]
-            if t.get("from") not in (None, ""):
-                args.append(f"from: {cs_string(t['from'])}")
-            if t.get("to") not in (None, ""):
-                args.append(f"to: {cs_string(t['to'])}")
-            if seconds(t.get("for")):
-                args.append(f"forTime: {_timespan(seconds(t['for']))}")
-            triggers.append(f"WhenState({', '.join(args)});")
-        elif kind == "number":
-            reads.extend(describe_target(t["target"]))
-            args = [cs_target(t["target"]), f"above: {cs_nullable_number(t.get('above'))}", f"below: {cs_nullable_number(t.get('below'))}"]
-            if seconds(t.get("for")):
-                args.append(f"forTime: {_timespan(seconds(t['for']))}")
-            triggers.append(f"WhenNumber({', '.join(args)});")
-        elif kind == "time":
-            h, m = _time(t["at"])
-            triggers.append(f"AtTime({h}, {m});")
-        elif kind == "interval":
-            triggers.append(f"Every({_timespan(seconds(t['every']))});")
-        elif kind == "startup":
-            triggers.append("AtStartup();")
 
-    conditions = []
-    for i, c in enumerate(d["conditions"], 1):
-        kind = c["type"]
-        if kind in ("state", "not_state"):
-            reads.extend(describe_target(c["target"]))
-            states = ", ".join(cs_string(s) for s in as_list(c["states"]))
-            method = "StateIs" if kind == "state" else "StateIsNot"
-            conditions.append(f"run.{method}({cs_target(c['target'])}, all: {'true' if c['match'] == 'all' else 'false'}, {states})")
-        elif kind == "number":
-            reads.extend(describe_target(c["target"]))
-            conditions.append(f"run.NumberIn({cs_target(c['target'])}, all: {'true' if c['match'] == 'all' else 'false'}, "
-                              f"above: {cs_nullable_number(c.get('above'))}, below: {cs_nullable_number(c.get('below'))})")
-        elif kind == "time":
-            ah, am = _time(c["after"])
-            bh, bm = _time(c["before"])
-            conditions.append(f"run.TimeBetween({ah}, {am}, {bh}, {bm})")
-        elif kind == "code":
-            label = c.get("label") or f"C# condition {i}"
-            conditions.append(f"run.Check({cs_string(label)}, () => (\n{_indent(c['code'], 16)}\n            ))")
+def model_pool(defn):
+    p = normalize_pool(defn)
+    return {"id": p["id"], "name": p["name"],
+            "include": [_model_target({**r["target"], **({"only": r["only"]} if r.get("only") else {})}) for r in p["include"]],
+            "exclude": [_model_target({**r["target"], **({"only": r["only"]} if r.get("only") else {})}) for r in p["exclude"]]}
 
-    actions = []
-    for i, a in enumerate(d["actions"], 1):
-        kind = a["type"]
-        if kind == "service":
-            target = a.get("target") or {}
-            writes.extend(describe_target(target))
-            data = a.get("data") or {}
-            data_cs = f", {cs_dictionary(data)}" if data else ""
-            target_cs = "Target.Empty" if target_is_empty(target) else cs_target(target)
-            actions.append(f"await run.Service({cs_string(a['service'])}, {target_cs}{data_cs});")
-        elif kind == "delay":
-            actions.append(f"await run.Delay({_timespan(seconds(a['seconds']))});")
-        elif kind == "code":
-            label = re.sub(r"[\r\n]+", " ", str(a.get("label") or f"C# block {i}"))
-            actions.append("// " + label + "\n{\n" + _indent(a["code"], 4) + "\n}")
 
-    def unique(xs):
-        return list(dict.fromkeys(xs))
+def model(automations, pools, switches=None, kill_all=None):
+    """The whole model.json. automations/pools: valid definitions; switches: automation id -> kill switch entity."""
+    switches = switches or {}
+    return {
+        "version": 1,
+        "kill_all": kill_all,
+        "pools": [model_pool(p) for p in sorted(pools, key=lambda x: x["id"])],
+        "automations": [model_automation(a, switches.get(normalize(a)["id"])) for a in sorted(automations, key=lambda x: normalize(x)["id"])],
+    }
 
-    cond_body = "true" if not conditions else "run.All(\n            " + ",\n            ".join(conditions) + ")"
-    if not any(a["type"] in ("service", "delay") for a in d["actions"]):
-        actions.append("await Task.CompletedTask;")
-    action_body = "\n".join(_indent(x, 8) for x in actions)
-    trigger_body = "\n".join(" " * 8 + x for x in triggers)
-    source = source_name or f"automations/{d['id']}.yaml"
 
+def code_blocks(defn):
+    """(key, kind, label, code) of every C# block in an automation, nested ones included."""
+    d = normalize(defn)
+    out = []
+
+    def walk(steps, key):
+        for st in steps:
+            if st.get("type") == "code":
+                kind = "condition" if key == "conditions" else "action"
+                out.append((code_key(kind, st["code"]), kind, st.get("label") or f"C# {kind}", st["code"]))
+            for inner in NESTED.get(st.get("type"), ()) if key == "actions" else ():
+                walk(st.get(inner) or [], "conditions" if inner == "conditions" else "actions")
+    walk(d["conditions"], "conditions")
+    walk(d["actions"], "actions")
+    return out
+
+
+def generate_code(automations):
+    """Code.cs: every C# block of the given automations, compiled by NetDaemon. Other changes need no compile."""
+    # Only the code itself goes in (no names or labels), so renaming an automation needs no compile.
+    blocks = {}
+    for a in automations:
+        for key, kind, _label, code in code_blocks(a):
+            blocks.setdefault(key, (kind, code))
+    lines = []
+    for key, (kind, code) in sorted(blocks.items()):
+        if kind == "condition":
+            lines.append(f"        conditions[{cs_string(key)}] = (run, Ha) => (\n{_indent(code, 12)}\n        );")
+        else:
+            lines.append(f"        actions[{cs_string(key)}] = async (run, Ha) =>\n        {{\n{_indent(code, 12)}\n            await Task.CompletedTask;\n        }};")
+    body = "\n\n".join(lines)
     return f"""#nullable enable
-// Generated by Companion from {source}. Do not edit this file: change the automation in Companion.
-using System.Reactive.Concurrency;
+// Generated by Companion: the C# blocks of your automations. Do not edit this file: change them in Companion.
+#pragma warning disable CS1998
 using Companion.Runtime;
 using Microsoft.Extensions.Logging;
-using NetDaemon.AppModel;
 using NetDaemon.HassModel;
+using NetDaemon.HassModel.Entities;
 
-namespace Companion.Automations;
-
-[NetDaemonApp(Id = {cs_string("companion." + d["id"])})]
-public sealed class {cls} : CompanionAutomation
-{{
-    public {cls}(IHaContext ha, IScheduler scheduler, ILogger<{cls}> log, IServiceProvider services)
-        : base(new HaHome(ha, services), scheduler, log, {cs_string(d["name"])}, dryRun: {"true" if d["dry_run"] else "false"})
-    {{
-        Ha = ha;
-        Declare(reads: {cs_string_array(unique(reads))}, writes: {cs_string_array(unique(writes))});
-{trigger_body}
-    }}
-
-    protected override bool Conditions(AutomationRun run) =>
-        {cond_body};
-
-    protected override async Task Actions(AutomationRun run)
-    {{
-{action_body}
-    }}
-}}
-"""
-
-
-def generate_pools(pools):
-    """C# that defines every pool (Pools.cs). pools: list of pool dicts."""
-    lines = []
-    for p in sorted((normalize_pool(x) for x in pools), key=lambda x: x["id"]):
-        def rows(key):
-            items = [cs_target(r["target"], r.get("only")) for r in p[key]]
-            return "new Target[] { " + ", ".join(items) + " }" if items else "Array.Empty<Target>()"
-        lines.append(f"        pools[{cs_string(p['id'])}] = new PoolDefinition({cs_string(p['name'])}, {rows('include')}, {rows('exclude')});")
-    body = "\n".join(lines)
-    return f"""#nullable enable
-// Generated by Companion from companion/pools/*.yaml. Do not edit this file: change the pools in Companion.
 namespace Companion.Runtime;
 
-public static partial class Pools
+public static partial class CodeBlocks
 {{
-    static partial void Load(Dictionary<string, PoolDefinition> pools)
+    static partial void Load(Dictionary<string, Func<AutomationRun, IHaContext?, bool>> conditions, Dictionary<string, Func<AutomationRun, IHaContext?, Task>> actions)
     {{
 {body}
     }}

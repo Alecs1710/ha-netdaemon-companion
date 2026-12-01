@@ -38,6 +38,22 @@ class DeployResult:
     error: str | None = None
 
 
+def _keys(automation: dict) -> list[str]:
+    """Keys of the C# blocks in a model automation, nested ones included."""
+    out = []
+
+    def walk(steps):
+        for st in steps or []:
+            if st.get("type") == "code":
+                out.append(st.get("key"))
+            for inner in ("conditions", "actions", "else"):
+                if isinstance(st.get(inner), list):
+                    walk(st[inner])
+    for key in ("conditions", "actions"):
+        walk(automation.get(key))
+    return out
+
+
 class Store:
     """Automations, pools, traces and deploys under one base folder (normally /config/companion)."""
 
@@ -153,6 +169,17 @@ class Store:
         if member_of is not None:
             self._set_parents(d["id"], member_of)
         return [], d
+
+    def set_enabled(self, automation_id: str, enabled: bool) -> None:
+        """Record the kill switch in the automation's file (no validation: only this field changes)."""
+        try:
+            path = self._path(self.automations, automation_id)
+            data = self._read(path)
+        except (OSError, ValueError, yaml.YAMLError):
+            return
+        if data.get("enabled", True) != enabled:
+            data["enabled"] = enabled
+            path.write_text(self.dump(data), encoding="utf-8")
 
     def _pool_cycle_problems(self, d: dict, original_id: str | None, member_of: list[str] | None) -> list[str]:
         """A pool may not end up inside itself, directly or through other pools."""
@@ -382,15 +409,15 @@ class Store:
                         dst.unlink()
         return changed
 
-    def generate_all(self, dry_run: bool = False) -> tuple[list[str], dict[str, list[str]]]:
-        changed: list[str] = []
-        problems: dict[str, list[str]] = {}
-        wanted: set[str] = set()
-        if not dry_run:
-            self.generated.mkdir(parents=True, exist_ok=True)
+    @property
+    def model_file(self) -> pathlib.Path:
+        return self.netdaemon / "model.json"
 
+    def _valid(self) -> tuple[list[dict], list[dict], dict[str, list[str]]]:
+        """Valid pools and automations (all of them, on or off: the kill switch decides), and the problems."""
+        problems: dict[str, list[str]] = {}
         pools = []
-        for p in self.list_pools():
+        for p in self.list_pools(with_parents=False):
             if "broken" in p:
                 problems[f"pool:{p['id']}"] = [p["broken"]]
             else:
@@ -403,10 +430,8 @@ class Store:
                 problems[f"pool:{p['id']}"] = errs
             else:
                 valid_pools.append(p)
-        self._write_if_changed(self.generated / "Pools.cs", generator.generate_pools(valid_pools), changed, "automations/Pools.cs", dry_run)
-        wanted.add("Pools.cs")
         valid_ids = {p["id"] for p in valid_pools}
-
+        automations = []
         for path in sorted(self.automations.glob("*.yaml")):
             try:
                 d = generator.normalize(self._read(path))
@@ -416,62 +441,79 @@ class Store:
             errs = generator.validate(d, valid_ids)
             if errs:
                 problems[d["id"]] = errs
-                continue
-            if not d["enabled"]:
-                continue
-            name = f"{d['id']}.cs"
-            wanted.add(name)
-            self._write_if_changed(self.generated / name, generator.generate(d, f"companion/automations/{path.name}"), changed, f"automations/{name}", dry_run)
-        for target in self.generated.glob("*"):
-            if target.name not in wanted:
+            else:
+                automations.append(d)
+        return valid_pools, automations, problems
+
+    def generate_all(self, dry_run: bool = False, switches: dict | None = None, kill_all: str | None = None) -> tuple[list[str], dict[str, list[str]]]:
+        """Write model.json (read live by the runtime) and Code.cs (the C# blocks, compiled on restart)."""
+        changed: list[str] = []
+        pools, automations, problems = self._valid()
+        if not dry_run:
+            self.generated.mkdir(parents=True, exist_ok=True)
+        model = generator.model(automations, pools, switches, kill_all)
+        text = json.dumps(model, indent=1, ensure_ascii=False, sort_keys=True) + "\n"
+        self._write_if_changed(self.model_file, text, changed, "model.json", dry_run)
+        self._write_if_changed(self.generated / "Code.cs", generator.generate_code(automations), changed, "automations/Code.cs", dry_run)
+        for target in self.generated.glob("*"):  # classes from Companion 1.x
+            if target.name != "Code.cs":
                 changed.append(f"automations/{target.name} (removed)")
                 if not dry_run:
                     target.unlink()
         self.problems = problems
         return changed, problems
 
-    def deploy(self, reason: str, dry_run: bool = False) -> DeployResult:
+    def deploy(self, reason: str, dry_run: bool = False, switches: dict | None = None, kill_all: str | None = None) -> DeployResult:
         """Bring NetDaemon's folder in line with the YAML. dry_run: only report what would change."""
         now = datetime.datetime.now().astimezone().isoformat()
         try:
             if not dry_run:
                 self.ensure_folders()
             changed = self.sync_runtime(dry_run)
-            more, problems = self.generate_all(dry_run)
+            more, problems = self.generate_all(dry_run, switches, kill_all)
             return DeployResult(now, reason, changed + more, problems)
         except OSError as e:
             return DeployResult(now, reason, error=str(e))
 
-    def pending(self) -> list[dict]:
-        """Saved changes NetDaemon does not run yet, for people: [{what, change}], e.g.
-        {"what": "Lights off at night", "change": "changed"}."""
-        result = self.deploy("pending", dry_run=True)
+    @staticmethod
+    def needs_restart(changed: list[str]) -> bool:
+        """Only compiled C# needs a NetDaemon restart; model.json is picked up live."""
+        return any(c.split(" ")[0].endswith(".cs") for c in changed)
+
+    def pending(self, switches: dict | None = None, kill_all: str | None = None) -> list[dict]:
+        """Saved changes NetDaemon does not run yet, for people: [{what, change, restart}]."""
+        result = self.deploy("pending", True, switches, kill_all)
         if result.error:
-            return [{"what": "NetDaemon's folder", "change": f"cannot be read: {result.error}"}]
-        names = {}
-        for path in self.automations.glob("*.yaml"):
-            try:
-                names[path.stem] = str(self._read(path).get("name") or path.stem)
-            except (OSError, ValueError, yaml.YAMLError):
-                names[path.stem] = path.stem
-        out, runtime = [], False
-        for label in result.changed:
-            change = "removed" if label.endswith("(removed)") else "added" if label.endswith("(added)") else "changed"
-            if label.startswith("runtime/"):
-                runtime = True
-                continue
-            file = label.split("/", 1)[1].split(" ")[0]
-            if file == "Pools.cs":
-                out.append({"what": "Pools", "change": "changed"})
-                continue
-            item_id = file.removesuffix(".cs")
-            if change == "removed" and item_id in names:
-                change = "turned off"
-            elif change == "added" and item_id in names:
-                change = "added or turned on"
-            out.append({"what": names.get(item_id, item_id), "change": change})
-        if runtime:
-            out.insert(0, {"what": "Companion update", "change": "new runtime"})
+            return [{"what": "NetDaemon's folder", "change": f"cannot be read: {result.error}", "restart": False}]
+        if not result.changed:
+            return []
+        out = []
+        if any(c.startswith("runtime/") for c in result.changed):
+            out.append({"what": "Companion update", "change": "new runtime", "restart": True})
+        try:
+            old = json.loads(self.model_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            old = {"automations": [], "pools": []}
+        pools, automations, _ = self._valid()
+        new = generator.model(automations, pools, switches, kill_all)
+        old_code = {k for a in old.get("automations", []) for k in _keys(a)}
+        for kind, label in (("automations", None), ("pools", "pool")):
+            before = {x["id"]: x for x in old.get(kind, [])}
+            after = {x["id"]: x for x in new[kind]}
+            for item_id in sorted(set(before) | set(after)):
+                b, a = before.get(item_id), after.get(item_id)
+                if b == a:
+                    continue
+                name = (a or b)["name"] + (f" ({label})" if label else "")
+                change = "added" if b is None else "removed" if a is None else "changed"
+                restart = a is not None and any(k not in old_code for k in _keys(a))
+                out.append({"what": name, "change": change + (" (new C#)" if restart else ""), "restart": restart})
+        if old.get("kill_all") != new.get("kill_all"):
+            out.append({"what": "Kill switches", "change": "changed", "restart": False})
+        if not out and self.needs_restart(result.changed):
+            out.append({"what": "C# code", "change": "changed", "restart": True})
+        if not out:
+            out.append({"what": "NetDaemon's files", "change": "changed", "restart": self.needs_restart(result.changed)})
         return out
 
     # ------------------------------------------------------------ traces

@@ -24,6 +24,9 @@ public sealed record Target(
 
     public static Target Entity(string entityId) => Of(entities: [entityId]);
 
+    /// <summary>What is taken out again (Home Assistant's "Exclude target").</summary>
+    public Target? Except { get; init; }
+
     public bool IsEmpty => Entities.Count + Areas.Count + Devices.Count + Floors.Count + Labels.Count + Pools.Count == 0;
 
     /// <summary>Short text for traces and the map, e.g. "light.porch, area:salon, pool:downstairs".</summary>
@@ -34,7 +37,8 @@ public sealed record Target(
             .Concat(Floors.Select(f => "floor:" + f))
             .Concat(Labels.Select(l => "label:" + l))
             .Concat(Pools.Select(p => "pool:" + p))
-            .Concat(Domains.Count > 0 ? ["only " + string.Join("/", Domains)] : []);
+            .Concat(Domains.Count > 0 ? ["only " + string.Join("/", Domains)] : [])
+            .Concat(Except is { IsEmpty: false } ex ? ["except " + string.Join(" ", ex.Describe())] : []);
 
     public override string ToString() => string.Join(", ", Describe());
 }
@@ -158,6 +162,13 @@ public static class TargetResolver
                 found.UnionWith(included);
                 path.Remove(poolId);
             }
+        }
+
+        if (target.Except is { IsEmpty: false } except)
+        {
+            var left = new SortedSet<string>(StringComparer.Ordinal);
+            Collect(except, all, left, path);
+            found.ExceptWith(left);
         }
 
         foreach (var id in found)

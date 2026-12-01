@@ -1,0 +1,19 @@
+id: blink_while_door_open
+name: Blink while the door is open
+mode: restart
+triggers:
+  - {type: state, target: {entity_id: [binary_sensor.front_door]}, to: "on"}
+actions:
+  - type: repeat
+    repeat: while
+    conditions:
+      - {type: state, target: {entity_id: [binary_sensor.front_door]}, states: ["on"]}
+    actions:
+      - {type: service, service: light.toggle, target: {area_id: [hall], exclude: {entity_id: [light.hall_night]}}}
+      - {type: delay, seconds: 1}
+      - type: if
+        conditions:
+          - {type: code, label: Late, code: "DateTime.Now.Hour >= 23"}
+        actions:
+          - {type: code, label: Note it, code: "run.Trace.Note(null, \"late blink\"); await run.Wait(TimeSpan.FromSeconds(1));"}
+        else: []
