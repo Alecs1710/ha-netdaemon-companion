@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+Same as 0.4.1, numbered after the 1.0.0 release so that HACS offers it.
+
 ## 0.4.1
 
 - The panel is rebuilt on Home Assistant's own page layout: the tabbed page used by Home Assistant's settings (tabs at the bottom on phones), forms laid out by Home Assistant (`ha-form`), collapsible steps with a readable summary ("If any of Living lights (pool) is on"), lists with on/off switches, the round "New" and "Save" buttons, and Home Assistant's own notifications.
