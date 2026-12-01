@@ -100,9 +100,27 @@ class TargetAndPoolTests(unittest.TestCase):
     def test_pools_validate_and_generate(self):
         self.assertEqual([], generator.validate_pool({"name": "Lights", "target": {"area_id": ["salon"]}, "domains": ["light"]}))
         self.assertIn("Give the pool a name.", generator.validate_pool({"target": {"area_id": ["x"]}}))
-        self.assertIn("The pool: there is no pool 'ghost'.", generator.validate_pool({"name": "A", "target": {"pool_id": ["ghost"]}}, pools={"a"}))
+        self.assertIn("Contains 1: there is no pool 'ghost'.", generator.validate_pool({"name": "A", "target": {"pool_id": ["ghost"]}}, pools={"a"}))
+        self.assertIn("Add what the pool contains.", generator.validate_pool({"name": "A", "include": []}))
+        self.assertIn("Leave out 1: a pool cannot contain itself.",
+                      generator.validate_pool({"id": "a", "name": "A", "include": [{"target": {"area_id": ["x"]}}], "exclude": [{"target": {"pool_id": ["a"]}}]}, pools={"a"}))
+        # An older pool (one target + domains) becomes one include row.
         src = generator.generate_pools([{"id": "lights", "name": "Lights", "target": {"area_id": ["salon"]}, "domains": ["light"]}])
-        self.assertIn('pools["lights"] = ("Lights", Target.Of(areas: new string[] { "salon" }, domains: new string[] { "light" }));', src)
+        self.assertIn('pools["lights"] = new PoolDefinition("Lights", new Target[] { Target.Of(areas: new string[] { "salon" }, domains: new string[] { "light" }) }, Array.Empty<Target>());', src)
+
+    def test_pools_have_several_rows_and_exclusions(self):
+        pool = generator.normalize_pool({"name": "Mix", "include": [
+            {"target": {"area_id": ["salon"]}, "only": ["light"]},
+            {"target": {"area_id": ["kitchen"], "pool_id": ["other"]}},
+        ], "exclude": [{"target": {"entity_id": ["light.salon_lamp"]}}]})
+        self.assertEqual(["other"], generator.pool_references(pool))
+        self.assertEqual([], generator.validate_pool(pool, pools={"other", "mix"}))
+        src = generator.generate_pools([pool])
+        self.assertIn('new PoolDefinition("Mix", new Target[] { Target.Of(areas: new string[] { "salon" }, domains: new string[] { "light" }), '
+                      'Target.Of(areas: new string[] { "kitchen" }, pools: new string[] { "other" }) }, '
+                      'new Target[] { Target.Of(entities: new string[] { "light.salon_lamp" }) });', src)
+        renamed = generator.rename_pool_references(pool, {"other": "other_2"})
+        self.assertEqual(["other_2"], generator.pool_references(renamed))
 
 
 if __name__ == "__main__":

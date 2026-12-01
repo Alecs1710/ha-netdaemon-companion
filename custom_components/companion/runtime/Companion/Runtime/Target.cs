@@ -46,17 +46,26 @@ public sealed record EntityInfo(string Id, string? Area, string? Device, string?
 }
 
 /// <summary>
-/// Your pools: named, reusable targets that can contain entities, areas, devices, floors, labels and other
+/// A pool: everything its <see cref="Include"/> targets cover, minus everything its <see cref="Exclude"/>
+/// targets cover. Each target can have its own domains and can name other pools.
+/// </summary>
+public sealed record PoolDefinition(string Name, IReadOnlyList<Target> Include, IReadOnlyList<Target> Exclude)
+{
+    public PoolDefinition(string name, Target include) : this(name, [include], []) { }
+}
+
+/// <summary>
+/// Your pools: named, reusable sets of entities built from entities, areas, devices, floors, labels and other
 /// pools. Companion generates their definitions into <c>Pools.cs</c> next to your automations.
 /// </summary>
 public static partial class Pools
 {
     private static readonly Lock Gate = new();
-    private static Dictionary<string, (string Name, Target Target)>? _definitions;
+    private static Dictionary<string, PoolDefinition>? _definitions;
     private static IHome? _home;
 
     /// <summary>All defined pools by id.</summary>
-    public static IReadOnlyDictionary<string, (string Name, Target Target)> Definitions
+    public static IReadOnlyDictionary<string, PoolDefinition> Definitions
     {
         get
         {
@@ -64,7 +73,7 @@ public static partial class Pools
             {
                 if (_definitions is null)
                 {
-                    _definitions = new Dictionary<string, (string, Target)>(StringComparer.Ordinal);
+                    _definitions = new Dictionary<string, PoolDefinition>(StringComparer.Ordinal);
                     Load(_definitions);
                 }
 
@@ -83,16 +92,20 @@ public static partial class Pools
     internal static void Use(IHome home) => _home ??= home;
 
     /// <summary>For tests: replace the definitions.</summary>
-    public static void Define(IEnumerable<(string Id, string Name, Target Target)> pools)
+    public static void Define(IEnumerable<(string Id, PoolDefinition Pool)> pools)
     {
         lock (Gate)
         {
-            _definitions = pools.ToDictionary(p => p.Id, p => (p.Name, p.Target), StringComparer.Ordinal);
+            _definitions = pools.ToDictionary(p => p.Id, p => p.Pool, StringComparer.Ordinal);
         }
     }
 
+    /// <summary>For tests: replace the definitions with single-target pools.</summary>
+    public static void Define(IEnumerable<(string Id, string Name, Target Target)> pools) =>
+        Define(pools.Select(p => (p.Id, new PoolDefinition(p.Name, p.Target))));
+
     /// <summary>Implemented by the generated Pools.cs; without pools it does nothing.</summary>
-    static partial void Load(Dictionary<string, (string Name, Target Target)> pools);
+    static partial void Load(Dictionary<string, PoolDefinition> pools);
 }
 
 /// <summary>Turns a target into the entity ids it covers right now.</summary>
@@ -106,7 +119,9 @@ public static class TargetResolver
         return result.ToList();
     }
 
-    private static void Collect(Target target, IReadOnlyList<EntityInfo> all, SortedSet<string> into, HashSet<string> visitedPools)
+    /// <param name="path">The pools being resolved around this target, so a pool that (through others)
+    /// contains itself stops there instead of looping.</param>
+    private static void Collect(Target target, IReadOnlyList<EntityInfo> all, SortedSet<string> into, HashSet<string> path)
     {
         var found = new SortedSet<string>(target.Entities, StringComparer.Ordinal);
         foreach (var e in all)
@@ -122,10 +137,23 @@ public static class TargetResolver
 
         foreach (var poolId in target.Pools)
         {
-            // A pool that contains itself (directly or through others) is only counted once.
-            if (visitedPools.Add(poolId) && Pools.Definitions.TryGetValue(poolId, out var pool))
+            if (Pools.Definitions.TryGetValue(poolId, out var pool) && path.Add(poolId))
             {
-                Collect(pool.Target, all, found, visitedPools);
+                var included = new SortedSet<string>(StringComparer.Ordinal);
+                foreach (var t in pool.Include)
+                {
+                    Collect(t, all, included, path);
+                }
+
+                var excluded = new SortedSet<string>(StringComparer.Ordinal);
+                foreach (var t in pool.Exclude)
+                {
+                    Collect(t, all, excluded, path);
+                }
+
+                included.ExceptWith(excluded);
+                found.UnionWith(included);
+                path.Remove(poolId);
             }
         }
 

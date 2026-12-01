@@ -63,6 +63,24 @@ public class PoolTests
     }
 
     [Fact]
+    public void Pools_combine_rows_with_their_own_kinds_and_leave_out_others()
+    {
+        Pools.Define([
+            ("ground_lights", new PoolDefinition("Ground floor lights", [Target.Of(floors: ["ground"], domains: ["light"])], [])),
+            ("doors", new PoolDefinition("Doors", Target.Of(labels: ["doors"]))),
+            ("mix", new PoolDefinition("Mix",
+                [Target.Of(areas: ["salon"], domains: ["sensor"]), Target.Of(pools: ["ground_lights", "doors"])],
+                [Target.Of(entities: ["light.salon_lamp", "binary_sensor.back_door"])])),
+            ("all_but_doors", new PoolDefinition("Everything but doors", [Target.Of(floors: ["ground", "first"]), Target.Of(labels: ["doors"])], [Target.Of(pools: ["doors"])])),
+        ]);
+        Assert.Equal(["binary_sensor.front_door", "light.kitchen", "light.salon_ceiling", "sensor.salon_temp"], Resolve(Target.Of(pools: ["mix"])));
+        Assert.DoesNotContain("binary_sensor.front_door", Resolve(Target.Of(pools: ["all_but_doors"])));
+        Assert.Contains("switch.fan", Resolve(Target.Of(pools: ["all_but_doors"])));
+        // A pool left out and also used elsewhere in the same target still counts there.
+        Assert.Contains("binary_sensor.front_door", Resolve(Target.Of(pools: ["all_but_doors", "doors"])));
+    }
+
+    [Fact]
     public void A_pool_trigger_fires_for_any_member()
     {
         using var a = new TestAutomation(_home, _clock, _hub, t => t.StateOf(Target.Of(pools: ["doors"]), to: "on"));

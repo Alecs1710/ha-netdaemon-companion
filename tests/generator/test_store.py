@@ -8,7 +8,7 @@ import store as store_module  # noqa: E402
 
 RUNTIME = pathlib.Path(__file__).resolve().parents[2] / "custom_components" / "companion" / "runtime"
 
-POOL = {"id": "living_lights", "name": "Living lights", "target": {"area_id": ["living_room"]}, "domains": ["light"]}
+POOL = {"id": "living_lights", "name": "Living lights", "include": [{"target": {"area_id": ["living_room"]}, "only": ["light"]}], "exclude": []}
 AUTOMATION = {
     "name": "Lights off at night",
     "triggers": [{"type": "time", "at": "23:30"}],
@@ -43,6 +43,23 @@ class StoreTests(unittest.TestCase):
         self.assertIn("Lights off at night", self.store.delete("pool", "living_lights")[0])
         self.store.delete("automation", "lights_off_at_night")
         self.assertEqual([], self.store.delete("pool", "living_lights"))
+
+    def test_a_pool_left_out_by_another_pool_is_in_use_and_exported_with_it(self):
+        self.store.save("pool", POOL)
+        outer = {"id": "house", "name": "House", "include": [{"target": {"floor_id": ["ground"]}}],
+                 "exclude": [{"target": {"pool_id": ["living_lights"]}}]}
+        self.assertEqual([], self.store.save("pool", outer)[0])
+        self.assertIn("pool House", self.store.delete("pool", "living_lights")[0])
+        self.store.save("automation", {**AUTOMATION, "conditions": [], "actions": [
+            {"type": "service", "service": "light.turn_off", "target": {"pool_id": ["house"]}}]})
+        text = self.store.export_text("automation", "lights_off_at_night")
+        self.assertIn("id: living_lights", text)
+        self.assertIn("id: house", text)
+
+    def test_older_pools_are_read_as_one_row(self):
+        self.store.pools.mkdir(parents=True, exist_ok=True)
+        (self.store.pools / "old.yaml").write_text("id: old\nname: Old\ntarget: {area_id: [salon]}\ndomains: [light]\n")
+        self.assertEqual([{"target": {"area_id": ["salon"]}, "only": ["light"]}], self.store.get("pool", "old")["include"])
 
     def test_export_includes_pools_and_imports_cleanly_elsewhere(self):
         self.store.save("pool", POOL)

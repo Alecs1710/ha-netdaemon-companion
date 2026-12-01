@@ -80,7 +80,7 @@ const durationText = (d) => {
 const timeText = (t) => (t ? String(t).slice(0, 5) : "…");
 
 const STYLE = `
-:host{display:block;height:100%}
+:host{display:block;height:100%;--c-surface:var(--ha-card-background,var(--card-background-color,#fff));--c-outline:var(--outline-color,var(--divider-color));--c-radius:var(--ha-card-border-radius,12px);--c-tint:color-mix(in srgb,var(--primary-text-color) 6%,transparent)}
 .toolbar-icons{display:flex;align-items:center}
 .alert-action{margin-top:8px}
 .kv{border-top:1px solid var(--divider-color)}
@@ -94,24 +94,24 @@ ha-card{display:block;margin-bottom:16px}
 .card-header{display:flex;align-items:center;gap:8px;padding:12px 16px}
 .card-header h2{margin:0;font-size:var(--ha-font-size-xl,20px);font-weight:var(--ha-font-weight-normal,400);flex:1}
 .intro{color:var(--secondary-text-color);padding:0 16px 12px;margin:0}
-ha-md-list{padding:0;border-radius:var(--ha-card-border-radius,12px)}
+ha-md-list{padding:0;background:transparent;--md-list-container-color:transparent;border-radius:var(--c-radius)}
 ha-md-list-item{--md-list-item-leading-space:16px;--md-list-item-trailing-space:12px}
 ha-md-list-item ha-svg-icon[slot="start"]{color:var(--secondary-text-color)}
 .chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-.chip{display:inline-flex;align-items:center;font-size:12px;font-weight:500;line-height:20px;padding:0 8px;border-radius:10px;background:var(--secondary-background-color);color:var(--secondary-text-color);white-space:nowrap}
-.chip.ok{background:rgba(var(--rgb-success-color,67,160,71),.15);color:var(--success-color,#43a047)}
-.chip.warn{background:rgba(var(--rgb-warning-color,255,166,0),.18);color:var(--warning-color,#ffa600)}
-.chip.bad{background:rgba(var(--rgb-error-color,219,68,55),.15);color:var(--error-color,#db4437)}
-.chip.dry{background:rgba(var(--rgb-primary-color,3,169,244),.15);color:var(--primary-color)}
+.chip{display:inline-flex;align-items:center;font-size:12px;font-weight:500;line-height:20px;padding:0 8px;border-radius:10px;background:var(--c-tint);color:var(--secondary-text-color);white-space:nowrap}
+.chip.ok{background:color-mix(in srgb,var(--success-color,#43a047) 15%,transparent);color:var(--success-color,#43a047)}
+.chip.warn{background:color-mix(in srgb,var(--warning-color,#ffa600) 18%,transparent);color:var(--warning-color,#ffa600)}
+.chip.bad{background:color-mix(in srgb,var(--error-color,#db4437) 15%,transparent);color:var(--error-color,#db4437)}
+.chip.dry{background:color-mix(in srgb,var(--primary-color) 15%,transparent);color:var(--primary-color)}
 .chip.entity{font-family:var(--ha-font-family-code,monospace);font-weight:400}
-.chip.conf{background:rgba(var(--rgb-error-color,219,68,55),.15);color:var(--error-color)}
+.chip.conf{background:color-mix(in srgb,var(--error-color,#db4437) 15%,transparent);color:var(--error-color,#db4437)}
 ha-alert{display:block;margin-bottom:16px}
 .section{margin-top:24px}
 .section-head{display:flex;align-items:center;gap:8px;margin:0 4px 8px}
 .section-head ha-svg-icon{color:var(--secondary-text-color)}
 .section-head h3{margin:0;font-size:var(--ha-font-size-l,18px);font-weight:var(--ha-font-weight-medium,500)}
 .section-head p{margin:0 0 0 auto;color:var(--secondary-text-color);font-size:14px}
-ha-expansion-panel.step{display:block;margin-bottom:8px;--expansion-panel-summary-padding:0 8px 0 16px;background:var(--card-background-color);border-radius:var(--ha-card-border-radius,12px)}
+ha-expansion-panel.step{display:block;margin-bottom:8px;--expansion-panel-summary-padding:0 8px 0 16px;--ha-card-border-radius:var(--c-radius);background:var(--c-surface);border-radius:var(--c-radius)}
 .step-body{padding:0 16px 16px}
 .step-body ha-form,.step-body ha-service-control{display:block}
 .step-body ha-service-control{margin:8px -16px 0}
@@ -125,19 +125,25 @@ ha-expansion-panel.step{display:block;margin-bottom:8px;--expansion-panel-summar
 .ev time{color:var(--secondary-text-color);font-size:13px;font-variant-numeric:tabular-nums;padding-top:1px}
 .ev .txt{overflow-wrap:anywhere;margin-top:4px}
 .ev .sub{color:var(--secondary-text-color);font-size:13px;overflow-wrap:anywhere}
-.members{display:flex;gap:6px;flex-wrap:wrap;padding:0 16px 16px}
+.members{padding:0 16px 16px}.members .count{margin:0 0 8px;color:var(--secondary-text-color)}
+.rows{display:flex;flex-direction:column;gap:12px;margin-bottom:12px}
+.row-box{border:1px solid var(--c-outline);border-radius:var(--c-radius);padding:4px 16px 16px}
+.row-head{display:flex;align-items:center;gap:8px;margin-right:-8px}
+.row-summary{flex:1;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;min-width:0}
+.row-title{font-weight:var(--ha-font-weight-medium,500);overflow-wrap:anywhere}
+.row-count{color:var(--secondary-text-color);font-size:14px}
 .kv .value{color:var(--secondary-text-color);text-align:end;overflow-wrap:anywhere}
 .actions{display:flex;gap:8px;flex-wrap:wrap;padding:8px 16px 16px;border-top:1px solid var(--divider-color)}
-.log{background:var(--secondary-background-color);border-radius:8px;margin:0 16px 16px;padding:10px 12px;max-height:60vh;overflow:auto;font:12px/1.55 var(--ha-font-family-code,monospace);white-space:pre-wrap;overflow-wrap:anywhere}
+.log{background:var(--c-tint);border-radius:8px;margin:0 16px 16px;padding:10px 12px;max-height:60vh;overflow:auto;font:12px/1.55 var(--ha-font-family-code,monospace);white-space:pre-wrap;overflow-wrap:anywhere}
 .log .e{color:var(--error-color)}.log .w{color:var(--warning-color)}.log .t{color:var(--primary-color)}
-pre.code{background:var(--secondary-background-color);border-radius:8px;padding:12px;overflow:auto;max-height:50vh;font:12px/1.5 var(--ha-font-family-code,monospace);margin:8px 0 16px;white-space:pre}
+pre.code{background:var(--c-tint);color:var(--primary-text-color);border-radius:8px;padding:12px;overflow:auto;max-height:50vh;font:12px/1.5 var(--ha-font-family-code,monospace);margin:8px 0 16px;white-space:pre}
 .filters{padding:16px 16px 0}
 .modal{position:fixed;inset:0;z-index:10;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:16px}
-.modal .box{background:var(--ha-dialog-surface-background,var(--card-background-color));color:var(--primary-text-color);border-radius:var(--ha-dialog-border-radius,24px);width:min(760px,100%);max-height:90vh;overflow:auto;padding:24px;box-shadow:0 8px 32px rgba(0,0,0,.35)}
+.modal .box{background:var(--ha-dialog-surface-background,var(--mdc-theme-surface,var(--c-surface)));color:var(--primary-text-color);border-radius:var(--ha-dialog-border-radius,24px);width:min(760px,100%);max-height:90vh;overflow:auto;padding:24px;box-shadow:0 8px 32px rgba(0,0,0,.35)}
 .modal .top{display:flex;align-items:center;gap:8px;margin-bottom:8px}
 .modal h2{margin:0;flex:1;font-size:var(--ha-font-size-2xl,24px);font-weight:var(--ha-font-weight-normal,400)}
 .modal .buttons{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
-textarea.import{width:100%;min-height:200px;font:13px var(--ha-font-family-code,monospace);background:var(--secondary-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:8px;padding:10px;box-sizing:border-box}
+textarea.import{width:100%;min-height:200px;font:13px var(--ha-font-family-code,monospace);background:var(--c-tint);color:var(--primary-text-color);border:1px solid var(--c-outline);border-radius:8px;padding:10px;box-sizing:border-box}
 `;
 
 class CompanionPanel extends HTMLElement {
@@ -300,7 +306,8 @@ class CompanionPanel extends HTMLElement {
   }
 
   // Live preview of what a target covers, from Home Assistant's registries (mirrors the runtime).
-  _resolve(target, seen = new Set()) {
+  // path: the pools being resolved around it, so a pool that contains itself stops there.
+  _resolve(target, path = new Set()) {
     const h = this._hass, out = new Set(target.entity_id || []);
     const areaOf = (e) => e.area_id || h.devices?.[e.device_id]?.area_id;
     for (const [id, e] of Object.entries(h.entities || {})) {
@@ -310,11 +317,22 @@ class CompanionPanel extends HTMLElement {
           (area && target.floor_id?.includes(h.areas?.[area]?.floor_id)) || labels.some((l) => target.label_id?.includes(l))) out.add(id);
     }
     for (const pid of target.pool_id || []) {
-      if (seen.has(pid)) continue; seen.add(pid);
       const pool = this._pools.find((p) => p.id === pid);
-      if (pool) this._resolve(pool.target || {}, seen).forEach((x) => (!pool.domains?.length || pool.domains.includes(x.split(".")[0])) && out.add(x));
+      if (!pool || pool.broken || path.has(pid)) continue;
+      path.add(pid);
+      this._resolvePool(pool, path).forEach((x) => out.add(x));
+      path.delete(pid);
     }
     return [...out].sort();
+  }
+  _resolveRow(row, path = new Set()) {
+    return this._resolve(row.target || {}, path).filter((x) => !row.only?.length || row.only.includes(x.split(".")[0]));
+  }
+  // A pool is what its "include" rows cover minus what its "exclude" rows cover.
+  _resolvePool(pool, path = new Set()) {
+    const rows = (key) => new Set((pool[key] || []).flatMap((r) => this._resolveRow(r, path)));
+    const left = rows("exclude");
+    return [...rows("include")].filter((x) => !left.has(x)).sort();
   }
   _previewText(t) {
     const ids = this._resolve(t || {});
@@ -595,47 +613,88 @@ class CompanionPanel extends HTMLElement {
   async _poolList(view) {
     await this._loadPools();
     const items = this._pools.map((p) => {
-      const ids = p.broken ? [] : this._resolve({ pool_id: [p.id] });
+      const ids = p.broken ? [] : this._resolvePool(p, new Set([p.id]));
+      const rows = (p.include || []).length, left = (p.exclude || []).length;
       return el("ha-md-list-item", { type: "button", onclick: () => this._open("pool", p.id) },
         el("ha-svg-icon", { slot: "start", ".path": MDI.pool }),
         el("div", { slot: "headline", text: p.name }),
-        el("div", { slot: "supporting-text", text: p.broken || `${ids.length} entit${ids.length === 1 ? "y" : "ies"} now${p.domains?.length ? " · only " + p.domains.join(", ") : ""} · ${p.id}` }));
+        el("div", { slot: "supporting-text", text: p.broken || `${ids.length} entit${ids.length === 1 ? "y" : "ies"} now · ${rows} row${rows === 1 ? "" : "s"}${left ? ` · ${left} left out` : ""} · ${p.id}` }));
     });
     view.replaceChildren(el("ha-card", {},
       el("div", { class: "card-header" }, el("h2", { text: "Pools" })),
-      el("p", { class: "intro", text: "A pool is a reusable group of entities, areas, devices, floors, labels and other pools, optionally only some kinds (like lights). It stays up to date: a new light in an area is in the pool right away. Use pools in triggers, conditions, actions and C#." }),
+      el("p", { class: "intro", text: "A pool is a reusable list of entities, built from rows of entities, areas, devices, floors, labels and other pools, minus anything you leave out. It stays up to date: a new light in an area is in the pool right away. Use pools in triggers, conditions, actions, other pools and C#." }),
       items.length ? el("ha-md-list", {}, items) : el("div", { class: "empty", text: "No pools yet. Create one with “New pool”." })));
   }
-  _newPool() { this._editing = { kind: "pool", originalId: null, problems: [], item: { name: "", id: "", target: {}, domains: [] } }; this._render(); }
+  _newPool() { this._editing = { kind: "pool", originalId: null, problems: [], item: { name: "", id: "", include: [{ target: {} }], exclude: [] } }; this._render(); }
 
   _poolEditor(view) {
     const ed = this._editing, p = ed.item;
-    p.target = p.target || {};
-    const domains = [...new Set(Object.keys(this._hass.states).map((id) => id.split(".")[0]))].sort().map((d) => ({ value: d, label: d }));
+    p.include = p.include || []; p.exclude = p.exclude || [];
+    const self = () => new Set([p.id, ed.originalId].filter(Boolean));
     const members = el("div", { class: "members" });
     const drawMembers = () => {
-      const ids = this._resolve(p.target).filter((x) => !p.domains?.length || p.domains.includes(x.split(".")[0]));
-      members.replaceChildren(...(ids.length ? ids.map((id) => el("span", { class: "chip entity", title: id, text: this._name(id) })) : [el("span", { class: "chip", text: "Nothing in it right now" })]));
+      const ids = this._resolvePool(p, self());
+      members.replaceChildren(
+        el("p", { class: "count", text: `${ids.length} entit${ids.length === 1 ? "y" : "ies"}` }),
+        el("div", { class: "chips" }, ids.length ? ids.map((id) => el("span", { class: "chip entity", title: id, text: this._name(id) })) : el("span", { class: "chip", text: "Nothing in it right now" })));
     };
-    const data = { name: p.name, id: p.id, ...CompanionPanel._toForm({ target: p.target }), domains: p.domains || [] };
-    const form = this._form([
+    const details = this._form([
       { name: "name", label: "Name", required: true, selector: { text: {} } },
       { name: "id", label: "Id", helper: "Use it in C# as Pools.Entities(\"id\").", selector: { text: {} } },
-      { name: "target", label: "Contains", selector: { target: {} } },
-      ...(this._poolOptions(ed.originalId).length ? [{ name: "pools", label: "And these pools", selector: { select: { multiple: true, mode: "dropdown", options: this._poolOptions(ed.originalId) } } }] : []),
-      { name: "domains", label: "Only these kinds (optional)", helper: "For example only “light”, so an area's sensors are left out.", selector: { select: { multiple: true, custom_value: true, mode: "dropdown", options: domains } } },
-    ], data, (v) => {
+    ], { name: p.name, id: p.id }, (v) => {
       if (!ed.originalId && v.name !== p.name && (!p.id || p.id === slug(p.name))) v = { ...v, id: slug(v.name) };
-      p.name = v.name; p.id = v.id; p.domains = v.domains || [];
-      p.target = CompanionPanel._fromForm({ target: v.target, pools: v.pools }).target;
-      form.data = v;
-      drawMembers();
+      p.name = v.name; p.id = v.id;
+      details.data = v;
     });
     drawMembers();
     view.replaceChildren(
       ...ed.problems.map((x) => this._alert("error", x)),
-      el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: ed.originalId ? p.name || "Pool" : "New pool" })), el("div", { class: "card-content" }, form)),
+      el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: ed.originalId ? p.name || "Pool" : "New pool" })), el("div", { class: "card-content" }, details)),
+      this._poolRows(p, "include", "Contains", "Everything any of these rows covers is in the pool. Add as many rows as you like, of any kind.", "Add row", self, drawMembers),
+      this._poolRows(p, "exclude", "Leave out", "Optional. Anything these rows cover is taken out, even if a row above includes it.", "Add exclusion", self, drawMembers),
       el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "In this pool right now" })), members));
+  }
+
+  // One card of pool rows; each row is a target (with pools) and optionally only some kinds.
+  _poolRows(p, key, title, help, addLabel, self, changed) {
+    const list = p[key];
+    const domains = [...new Set(Object.keys(this._hass.states).map((id) => id.split(".")[0]))].sort().map((d) => ({ value: d, label: d }));
+    const box = el("div", { class: "rows" });
+    const draw = () => {
+      box.replaceChildren(...list.map((row, i) => {
+        const poolOpts = this._poolOptions().filter((o) => !self().has(o.value));
+        const summary = el("div", { class: "row-summary" });
+        const sum = () => {
+          const n = this._resolveRow(row, self()).length;
+          const empty = !Object.values(row.target || {}).some((v) => v?.length);
+          summary.replaceChildren(el("span", { class: "row-title", text: empty ? "Choose what this row covers" : `${this._targetText(row.target)}${row.only?.length ? ` · only ${row.only.join(", ")}` : ""}` }),
+            el("span", { class: "row-count", text: `${n} entit${n === 1 ? "y" : "ies"}` }));
+        };
+        sum();
+        const data = { ...CompanionPanel._toForm({ target: row.target }), only: row.only || [] };
+        const form = this._form([
+          { name: "target", label: "Entities, areas, devices, floors or labels", selector: { target: {} } },
+          ...(poolOpts.length ? [{ name: "pools", label: "Pools", selector: { select: { multiple: true, mode: "dropdown", options: poolOpts } } }] : []),
+          { name: "only", label: "Only these kinds (optional)", helper: "Narrows this row, e.g. only “light” of an area.", selector: { select: { multiple: true, custom_value: true, mode: "dropdown", options: domains } } },
+        ], data, (v) => {
+          row.target = CompanionPanel._fromForm({ target: v.target, pools: v.pools }).target;
+          if (v.only?.length) row.only = v.only; else delete row.only;
+          sum(); changed();
+        });
+        return el("div", { class: "row-box" },
+          el("div", { class: "row-head" }, summary,
+            el("ha-icon-button", { ".path": MDI.delete, ".label": "Remove row", title: "Remove row", onclick: () => { list.splice(i, 1); draw(); changed(); } })),
+          form);
+      }));
+      if (!list.length) box.append(el("p", { class: "hint", text: key === "include" ? "Add at least one row." : "Nothing is left out." }));
+    };
+    draw();
+    return el("ha-card", {},
+      el("div", { class: "card-header" }, el("h2", { text: title })),
+      el("p", { class: "intro", text: help }),
+      el("div", { class: "card-content" }, box,
+        el("ha-button", { class: "add", appearance: "filled", variant: "neutral", size: "small", onclick: () => { list.push({ target: {} }); draw(); } },
+          el("ha-svg-icon", { slot: "start", ".path": MDI.plus }), addLabel)));
   }
 
   // ---------------------------------------------------------------- timeline

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0
+
+- **Pools are built from rows.** Add as many rows as you like, each with any mix of entities, areas, devices, floors, labels and other pools, and each optionally narrowed to some kinds (e.g. only the lights of an area, plus a few switches, plus another pool).
+- **Leave out:** rows whose entities are taken out of the pool, even if a row above includes them (e.g. the whole ground floor except the garage light, or one pool minus another).
+- Each row shows what it covers right now; the pool shows the result.
+- A pool cannot contain itself; loops through other pools are harmless.
+- Existing pools keep working: their target and kinds become the first row.
+- Colors follow themes that restyle Home Assistant, like Material You: cards, steps, chips, code and dialogs use the theme's own surfaces and colors.
+
 ## 1.0.1
 
 Same as 0.4.1, numbered after the 1.0.0 release so that HACS offers it.

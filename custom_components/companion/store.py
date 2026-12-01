@@ -147,7 +147,7 @@ class Store:
     def pool_users(self, pool_id: str) -> list[str]:
         users = []
         for p in self.list_pools():
-            if pool_id in p.get("target", {}).get("pool_id", []) and p["id"] != pool_id:
+            if not p.get("broken") and pool_id in generator.pool_references(p) and p["id"] != pool_id:
                 users.append(f"pool {p['name']}")
         for path in self.automations.glob("*.yaml"):
             try:
@@ -161,7 +161,7 @@ class Store:
 
     def import_text(self, text: str) -> tuple[list[str], list[str]]:
         """Import one or more automations/pools from YAML text. Returns (imported names, problems).
-        A document with a 'target' and no 'triggers' is a pool."""
+        A document with 'include' (or an older 'target') and no 'triggers' is a pool."""
         try:
             data = list(yaml.safe_load_all(text))
         except yaml.YAMLError as e:
@@ -169,7 +169,7 @@ class Store:
         items: list = []
         for doc in data:
             items.extend(doc if isinstance(doc, list) else [doc])
-        pools = [i for i in items if isinstance(i, dict) and "target" in i and "triggers" not in i]
+        pools = [i for i in items if isinstance(i, dict) and ("include" in i or "target" in i) and "triggers" not in i]
         automations = [i for i in items if isinstance(i, dict) and i not in pools]
         imported, problems = [], []
         if any(not isinstance(i, dict) for i in items if i is not None):
@@ -183,7 +183,7 @@ class Store:
             original = d["id"]
             if self.exists("pool", original):
                 existing = self.get("pool", original)
-                if {k: existing.get(k) for k in ("name", "target", "domains")} == {k: d.get(k) for k in ("name", "target", "domains")}:
+                if {k: existing.get(k) for k in ("name", "include", "exclude")} == {k: d.get(k) for k in ("name", "include", "exclude")}:
                     continue  # already here, unchanged
                 d["id"] = self._free_id("pool", original)
                 renamed[original] = d["id"]
@@ -194,7 +194,7 @@ class Store:
                     continue
             else:
                 d["id"] = renamed[d["id"]]
-            d["target"] = self._rename_pools(d["target"], renamed)
+            d = generator.rename_pool_references(d, renamed)
             errs, saved = self.save("pool", d)
             problems.extend(f"{d['name'] or 'pool'}: {e}" for e in errs)
             if not errs:
@@ -238,15 +238,17 @@ class Store:
 
     def _pools_used(self, d: dict, seen: set | None = None) -> list[str]:
         seen = seen if seen is not None else set()
-        steps = d.get("triggers", []) + d.get("conditions", []) + d.get("actions", []) if "triggers" in d else [d]
-        for s in steps:
-            for pid in (s.get("target") or {}).get("pool_id", []):
-                if pid not in seen:
-                    seen.add(pid)
-                    try:
-                        self._pools_used(self.get("pool", pid), seen)
-                    except (OSError, ValueError, yaml.YAMLError):
-                        pass
+        if "triggers" in d:
+            refs = [p for s in d.get("triggers", []) + d.get("conditions", []) + d.get("actions", []) for p in (s.get("target") or {}).get("pool_id", [])]
+        else:
+            refs = generator.pool_references(d)
+        for pid in refs:
+            if pid not in seen:
+                seen.add(pid)
+                try:
+                    self._pools_used(self.get("pool", pid), seen)
+                except (OSError, ValueError, yaml.YAMLError):
+                    pass
         return sorted(seen)
 
     # ------------------------------------------------------------ deploy

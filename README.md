@@ -5,8 +5,9 @@ Assistant's own controls, and for seeing exactly what they did and why.
 
 - **Build:** *When* → *And if* → *Then do*, using the same target, action, state, time and duration
   pickers as Home Assistant's automation editor, plus C# where you need it. It follows your theme.
-- **Pools:** reusable groups of entities, areas, devices, floors, labels and other pools, optionally
-  only some kinds (e.g. only lights). They stay up to date, and work in triggers, conditions, actions and C#.
+- **Pools:** reusable lists of entities, built from rows of entities, areas, devices, floors, labels and
+  other pools (each row optionally only some kinds), minus rows you leave out. They stay up to date, and
+  work in triggers, conditions, actions, other pools and C#.
 - **Run:** Companion turns everything into NetDaemon C#, and the official NetDaemon add-on runs it.
 - **Understand:** every run is traced. You see which trigger fired, what each condition saw, and what was done.
 
@@ -36,8 +37,9 @@ Companion add-on and remove this repository from the add-on store's repositories
   - Conditions: state, number (any of / all of), time window, C# expression.
   - Actions: any Home Assistant action, wait, C# code.
   - **Preview code** shows the generated NetDaemon C#.
-- **Pools:** a pool can contain entities, areas, devices, floors, labels and other pools, optionally
-  limited to some kinds. The editor shows what is in it right now.
+- **Pools:** a pool is made of rows. Each row can hold any number of entities, areas, devices, floors,
+  labels and other pools, and can be narrowed to some kinds ("only light"). **Leave out** rows take
+  entities back out. The editor shows what each row covers and what is in the pool right now.
   - Use pools in any target field.
   - An action on a pool only reaches entities of its own kind: `light.turn_off` on a pool only turns off
     its lights.
