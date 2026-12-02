@@ -20,7 +20,6 @@ from homeassistant.components.light import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import color as color_util
 
@@ -88,15 +87,11 @@ class CompanionLight(LightEntity):
         self.original = original
         self._attr_unique_id = f"light_{original}"
         self.entity_id = f"light.{original.split('.', 1)[1]}_companion"
-        reg = er.async_get(companion.hass)
-        entry = reg.async_get(original)
-        device = dr.async_get(companion.hass).async_get(entry.device_id) if entry and entry.device_id else None
-        if device is not None and device.identifiers:
-            self._attr_has_entity_name = True
-            self._attr_name = "Companion" if not entry.original_name and not entry.name else f"{entry.name or entry.original_name} Companion"
-            self._attr_device_info = DeviceInfo(identifiers=set(device.identifiers))
-        else:
-            self._attr_has_entity_name = False
+        # On the original's own device (like Home Assistant's helpers do), named after the original light.
+        self._attr_has_entity_name = False
+        entry = er.async_get(companion.hass).async_get(original)
+        if entry is not None and entry.device_id:
+            self.device_entry = dr.async_get(companion.hass).async_get(entry.device_id)
 
     @property
     def _hub(self):
@@ -117,9 +112,7 @@ class CompanionLight(LightEntity):
 
     @property
     def name(self) -> str | None:
-        if self._attr_has_entity_name:
-            return self._attr_name
-        return f"{self._a.get('friendly_name', self.original)} Companion"
+        return f"{str(self._a.get('friendly_name') or self.original).strip()} (Companion)"
 
     @property
     def available(self) -> bool:

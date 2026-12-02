@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.2
+
+- **Companion lights are named after their light** ("VARMBLIXT (Companion)") and sit on the bulb's own device. They were all called "Companion Companion" on a "Companion" device.
+- **The Companion bond tile feature uses Home Assistant's own controls:** the same dropdown and button as other tile features.
+
 ## 3.0.1
 
 - **Calibration counts every saved point:** points belong to the slot and step they were saved in. Before, moving A's hue (or lowering both lights below 95 %) saved the point under another hue or under "Pale colours", so the screen showed fewer points than saved, and saving again added duplicates.
