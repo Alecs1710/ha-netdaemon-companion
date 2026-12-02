@@ -69,11 +69,14 @@ class Map:
         self.hue_pts = [(c["a"][0], _hdiff(c["a"][0], c["b"][0])) for c in color]
         # Saturation: b = 100 * r(hue) * (a / 100) ** g. r from the samples where one side is at full saturation,
         # g (how the curve bends: a bulb that only turns colourful near 100 % has g > 1) from the others.
-        full = [c for c in color if max(c["a"][1], c["b"][1]) >= 95]
+        # Each point says which step it was saved in; older points: "full" when either light was near 100 %.
+        def kind(c):
+            return c.get("kind") or ("full" if max(c["a"][1], c["b"][1]) >= 95 else "pale")
+        full = [c for c in color if kind(c) == "full"]
         self.ratio_pts = [(c["a"][0], c["b"][1] / c["a"][1]) for c in full]
         gs = []
         for c in color:
-            if max(c["a"][1], c["b"][1]) < 95 and self.ratio_pts:
+            if kind(c) == "pale" and self.ratio_pts:
                 r = _circular(self.ratio_pts, c["a"][0])
                 sa, sb = c["a"][1] / 100, c["b"][1] / (100 * r)
                 if 0 < sa < 1 and sb > 0:
@@ -121,7 +124,7 @@ class Chain:
 
 def flipped(samples: dict) -> dict:
     """A pair's samples seen from the other light."""
-    return {"color": [{"a": c["b"], "b": c["a"]} for c in samples.get("color") or []],
+    return {"color": [{**c, "a": c["b"], "b": c["a"]} for c in samples.get("color") or []],
             "bright": [{"a": x["b"], "b": x["a"]} for x in samples.get("bright") or []],
             "white": [{"a": x["b"], "b": x["a"]} for x in samples.get("white") or []]}
 

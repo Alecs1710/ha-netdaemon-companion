@@ -71,6 +71,14 @@ class CalibrationTests(unittest.TestCase):
         self.assertAlmostEqual(80, m.sat(0, 50), places=3)
         self.assertAlmostEqual(100, m.sat(0, 100), places=3)
 
+    def test_points_keep_the_step_they_were_saved_in(self):
+        # Both lights lowered below 95 % in the Colours step: still a full-colour point, not a pale one.
+        pair = {"color": [{"a": [0, 90], "b": [0, 72], "slot": 0, "kind": "full"}, {"a": [0, 50], "b": [0, 50], "slot": 0, "kind": "pale"}]}
+        m = cal.Map(pair)
+        self.assertAlmostEqual(80, m.sat(0, 100), places=3)
+        self.assertEqual(1, len(m.ratio_pts))
+        self.assertEqual("full", cal.flipped(pair)["color"][0]["kind"])
+
     def test_transitive_chains_and_suggestions(self):
         c = cal.Calibration([AB, BC])
         self.assertEqual(["light.a", "light.b", "light.c"], c.path("light.a", "light.c"))

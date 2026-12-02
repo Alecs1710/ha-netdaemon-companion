@@ -1258,23 +1258,31 @@ class CompanionPanel extends HTMLElement {
     this._render();
   }
 
+  // A saved point belongs to the slot (and step) it was saved in. Points saved before 3.0.1 have no slot:
+  // they go to the nearest one, and to "pale" when both lights were below 95 % saturation.
+  _calPoints(step) {
+    const p = this._editing.pair, near = (list, v) => list.reduce((best, x) => (step === "color" || step === "curve" ? Math.min(Math.abs(x - v), 360 - Math.abs(x - v)) < Math.min(Math.abs(best - v), 360 - Math.abs(best - v)) : Math.abs(x - v) < Math.abs(best - v)) ? x : best, list[0]);
+    if (step === "color" || step === "curve") {
+      const kind = step === "color" ? "full" : "pale";
+      return (p.color || []).map((c, i) => ({ c, i, slot: c.slot ?? near(CAL_HUES, c.a[0]), kind: c.kind || (Math.max(c.a[1], c.b[1]) >= 95 ? "full" : "pale") })).filter((x) => x.kind === kind);
+    }
+    const key = step === "white" ? "white" : "bright", slots = step === "white" ? CAL_WHITES : CAL_LEVELS;
+    return (p[key] || []).map((c, i) => ({ c, i, slot: c.slot ?? near(slots, c.a) }));
+  }
+
   _calibrationTargets() {
-    const ed = this._editing, p = ed.pair;
+    const ed = this._editing;
+    const slots = ed.step === "white" ? CAL_WHITES : ed.step === "bright" ? CAL_LEVELS : CAL_HUES;
+    const slot = slots[((ed.i % slots.length) + slots.length) % slots.length];
+    const hits = this._calPoints(ed.step).filter((x) => x.slot === slot);
+    const hit = hits[hits.length - 1]?.c;
+    const base = { slot, saved: hits.length, count: slots.length };
     if (ed.step === "color" || ed.step === "curve") {
-      const full = ed.step === "color";
-      const h = CAL_HUES[ed.i % CAL_HUES.length];
-      const s = full ? 100 : 50;
-      const hit = (p.color || []).find((c) => Math.round(c.a[0]) === h && (full ? Math.max(c.a[1], c.b[1]) >= 95 : Math.max(c.a[1], c.b[1]) < 95));
-      return { label: `Hue ${h}°`, A: hit ? { hs: [...hit.a] } : { hs: [h, s] }, B: hit ? { hs: [...hit.b] } : { hs: [h, s] }, saved: !!hit, count: CAL_HUES.length };
+      const s = ed.step === "color" ? 100 : 50;
+      return { ...base, label: `Hue ${slot}°`, A: { hs: [slot, hit ? hit.a[1] : s] }, B: { hs: hit ? [...hit.b] : [slot, s] } };
     }
-    if (ed.step === "white") {
-      const k = CAL_WHITES[ed.i % CAL_WHITES.length];
-      const hit = (p.white || []).find((x) => Math.round(x.a) === k);
-      return { label: `${k} K`, A: { k: hit ? hit.a : k }, B: { k: hit ? hit.b : k }, saved: !!hit, count: CAL_WHITES.length };
-    }
-    const lv = CAL_LEVELS[ed.i % CAL_LEVELS.length];
-    const hit = (p.bright || []).find((x) => Math.round(x.a) === lv);
-    return { label: `${Math.round(lv / 2.55)} %`, A: { bri: hit ? hit.a : lv }, B: { bri: hit ? hit.b : lv }, saved: !!hit, count: CAL_LEVELS.length };
+    if (ed.step === "white") return { ...base, label: `${slot} K`, A: { k: slot }, B: { k: hit ? hit.b : slot } };
+    return { ...base, label: `${Math.round(slot / 2.55)} %`, A: { bri: hit ? hit.a : slot }, B: { bri: hit ? hit.b : slot } };
   }
 
   _calibrationEditor(view) {
@@ -1295,34 +1303,52 @@ class CompanionPanel extends HTMLElement {
     const show = (which) => this.ws({ type: "companion/calibration/show", entity_id: which === "A" ? ed.a : ed.b, look: look(ed[which]) });
     const sliders = (which) => {
       const x = ed[which];
+      const locked = which === "A";  // A stays on the slot; only its saturation or brightness can go down
       const schema = x.hs ? [
-        { name: "h", label: "Hue", selector: { number: { mode: "slider", min: 0, max: 359, step: 1 } } },
+        ...(locked ? [] : [{ name: "h", label: "Hue", selector: { number: { mode: "slider", min: 0, max: 359, step: 1 } } }]),
         { name: "s", label: "Saturation", selector: { number: { mode: "slider", min: 1, max: 100, step: 1 } } }]
-        : x.k ? [{ name: "k", label: "White (kelvin)", selector: { number: { mode: "slider", min: 1800, max: 6800, step: 50 } } }]
+        : x.k ? (locked ? [] : [{ name: "k", label: "White (kelvin)", selector: { number: { mode: "slider", min: 1800, max: 6800, step: 50 } } }])
         : [{ name: "bri", label: "Brightness", selector: { number: { mode: "slider", min: 1, max: 255, step: 1 } } }];
       const data = x.hs ? { h: x.hs[0], s: x.hs[1] } : x.k ? { k: x.k } : { bri: x.bri };
-      const f = this._form(schema, data, (v) => { f.data = v; ed[which] = x.hs ? { hs: [v.h, v.s] } : x.k ? { k: v.k } : { bri: v.bri }; show(which); });
-      return el("div", { class: "cal-side" }, el("h3", { text: `${which}: ${this._name(which === "A" ? ed.a : ed.b)}` }), f);
+      const f = this._form(schema, data, (v) => { f.data = v; ed[which] = x.hs ? { hs: [locked ? x.hs[0] : v.h, v.s] } : x.k ? { k: locked ? x.k : v.k } : { bri: v.bri }; show(which); });
+      const note = locked ? el("p", { class: "hint", text: x.hs ? `Hue fixed at ${x.hs[0]}°. Lower its saturation only if A is the more vivid one.` : x.k ? `Fixed at ${x.k} K.` : "Lower it only if A is the brighter one." }) : null;
+      return el("div", { class: "cal-side" }, el("h3", { text: `${which}: ${this._name(which === "A" ? ed.a : ed.b)}` }), note, schema.length ? f : null);
     };
     const steps = [["color", "Colours"], ["curve", "Pale colours"], ["white", "Whites"], ["bright", "Brightness"]];
-    const save = async () => {
+    const store = async () => {
       const p = ed.pair;
+      await this.ws({ type: "companion/calibration/save", pair: { a: ed.a, b: ed.b, color: p.color || [], bright: p.bright || [], white: p.white || [] } });
+    };
+    const save = async () => {
+      const p = ed.pair, mine = new Set(this._calPoints(ed.step).filter((x) => x.slot === t.slot).map((x) => x.i));
       if (ed.step === "color" || ed.step === "curve") {
-        const full = ed.step === "color";
-        p.color = (p.color || []).filter((c) => !(Math.round(c.a[0]) === Math.round(t.A.hs[0]) && (full ? Math.max(c.a[1], c.b[1]) >= 95 : Math.max(c.a[1], c.b[1]) < 95)));
-        p.color.push({ a: [...ed.A.hs], b: [...ed.B.hs] });
-      } else if (ed.step === "white") {
-        p.white = (p.white || []).filter((x) => Math.round(x.a) !== t.A.k).concat([{ a: ed.A.k, b: ed.B.k }]);
+        p.color = (p.color || []).filter((_, i) => !mine.has(i));
+        p.color.push({ a: [...ed.A.hs], b: [...ed.B.hs], slot: t.slot, kind: ed.step === "color" ? "full" : "pale" });
       } else {
-        p.bright = (p.bright || []).filter((x) => Math.round(x.a) !== t.A.bri).concat([{ a: ed.A.bri, b: ed.B.bri }]);
+        const key = ed.step === "white" ? "white" : "bright";
+        p[key] = (p[key] || []).filter((_, i) => !mine.has(i));
+        p[key].push(ed.step === "white" ? { a: ed.A.k, b: ed.B.k, slot: t.slot } : { a: ed.A.bri, b: ed.B.bri, slot: t.slot });
       }
-      await this.ws({ type: "companion/calibration/save", pair: { a: ed.a, b: ed.b, color: p.color, bright: p.bright, white: p.white } });
+      await store();
       this._toast(`Saved ${t.label}.`);
       ed.i += 1; ed.A = ed.B = null; this._renderBody();
     };
+    const remove = async (step, i) => {
+      const key = step === "white" ? "white" : step === "bright" ? "bright" : "color";
+      ed.pair[key] = (ed.pair[key] || []).filter((_, j) => j !== i);
+      await store(); ed.A = ed.B = null; this._renderBody();
+    };
+    const fmt = (step, x) => step === "white" ? `${x.slot} K: A ${x.c.a} K = B ${x.c.b} K` : step === "bright" ? `${Math.round(x.slot / 2.55)} %: A ${x.c.a} = B ${x.c.b}`
+      : `${x.slot}°: A ${x.c.a[0]}° ${x.c.a[1]} % = B ${x.c.b[0]}° ${x.c.b[1]} %`;
+    const points = this._calPoints(ed.step).sort((x, y) => x.slot - y.slot);
+    const dupes = new Set(points.map((x) => x.slot).filter((v, i, all) => all.indexOf(v) !== i));
+    const list = el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: `Saved points (${new Set(points.map((x) => x.slot)).size} of ${t.count})` })),
+      dupes.size ? el("p", { class: "intro", text: "Some slots have more than one point (saved before 3.0.1, when A's hue could move). Saving that slot again keeps only the new one; or delete the wrong one here." }) : null,
+      points.length ? el("div", { class: "list" }, points.map((x) => this._item({ icon: MDI.calibrate, head: fmt(ed.step, x), sub: dupes.has(x.slot) ? "same slot as another point" : "", onclick: () => go(ed.step, (ed.step === "white" ? CAL_WHITES : ed.step === "bright" ? CAL_LEVELS : CAL_HUES).indexOf(x.slot)),
+        end: el("ha-icon-button", { ".path": MDI.delete, ".label": "Delete", title: "Delete", onclick: () => remove(ed.step, x.i) }) }))) : el("div", { class: "empty", text: "None in this step yet." }));
     const go = (step, i) => { ed.step = step; ed.i = i; ed.A = ed.B = null; this._renderBody(); };
     const help = {
-      color: "Both show this colour at full saturation. The more vivid one: lower its saturation until both look equally strong. Then turn B's hue until the colours match.",
+      color: "Both show this colour at full saturation. Turn B's hue until the colours match. Then lower the saturation of the more vivid one (B, or A if A is stronger) until both look equally strong. One direction is enough: Companion uses it both ways.",
       curve: "Both at half saturation (do a few hues). Move B's saturation until it looks as pale as A. Bulbs that only get colourful near the top need this.",
       white: "Move B's white until it matches A's tone.",
       bright: "Move B's brightness until it looks as bright as A.",
@@ -1337,7 +1363,7 @@ class CompanionPanel extends HTMLElement {
         el("ha-button", { appearance: "plain", onclick: () => go(ed.step, ed.i + 1) }, "Skip"),
         el("ha-button", { onclick: save }, "They match: save")));
     show("A"); show("B");
-    view.replaceChildren(head, card);
+    view.replaceChildren(head, card, list);
   }
 
   // ---------------------------------------------------------------- timeline

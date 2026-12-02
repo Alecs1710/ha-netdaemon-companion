@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.1
+
+- **Calibration counts every saved point:** points belong to the slot and step they were saved in. Before, moving A's hue (or lowering both lights below 95 %) saved the point under another hue or under "Pale colours", so the screen showed fewer points than saved, and saving again added duplicates.
+- A's hue (and white) is now fixed to the slot; only its saturation or brightness can go down, for when A is the stronger light. One direction is enough: a pair works both ways.
+- **Saved points** list per step, with duplicates marked and a delete button.
+
 ## 3.0.0
 
 - **Companion lights:** every light gets a Companion light on the same device, with Companion's effects and bonds. Optionally hide the originals (Lights → Settings).
