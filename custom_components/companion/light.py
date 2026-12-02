@@ -24,6 +24,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import color as color_util
 
 from . import bond_logic as bl
+from . import effects as fx
 from .const import DOMAIN
 
 NO_EFFECT = ("None", "none", "off", "Off", "")
@@ -126,6 +127,13 @@ class CompanionLight(LightEntity):
 
     @property
     def brightness(self) -> int | None:
+        """While an effect plays: the brightness it peaks at (what you set), not the bulb's flicker."""
+        b = self._bond
+        if b is not None and b.effect and b.look.get("on") and b.look.get("brightness") is not None:
+            return b.transform.to_member({"brightness": b.look["brightness"]}, self.original).get("brightness")
+        d = self._hub.drivers.get(self.original)
+        if b is None and d is not None and d.effect and d.effect_base.get("brightness") is not None:
+            return int(d.effect_base["brightness"])
         return self._a.get("brightness")
 
     @property
@@ -202,7 +210,7 @@ class CompanionLight(LightEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         b = self._bond
-        out: dict[str, Any] = {"original": self.original}
+        out: dict[str, Any] = {"original": self.original, "bond_keep": self._hub.settings.get("bond_keep", "ask")}
         if b is not None:
             out["bond_id"] = b.id
             out["bonded_with"] = [m for m in b.members if m != self.original]
@@ -244,12 +252,24 @@ class CompanionLight(LightEntity):
             return
         d = self._hub.driver(self.original)
         effect = change.pop("effect", None)
-        look = bl.merge(d.current(), change)
+        now = d.current()
+        if d.effect and d.effect_base.get("brightness") is not None:
+            now["brightness"] = d.effect_base["brightness"]  # not the flicker it happens to be at
+        look = bl.merge(now, change)
         eid = self._hub.effect_id(effect)
+        if effect is None and not d.effect and d.resume and not self.is_on and set(change) <= {"on", "brightness"}:
+            eid = d.resume  # turned on again: the effect it had comes back
+            look = bl.merge({**d.effect_base, "on": True}, change)
+        color_given = bool(fx.color_of(change))
         if eid:
-            d.start_effect(eid, look)
-        elif d.effect and effect is None and set(change) <= {"on", "brightness"}:
-            d.start_effect(d.effect, look)  # dimming a running effect: same effect, new brightness
+            d.start_effect(eid, look, color_given)  # without a colour: the one this effect had last time
+        elif d.effect and effect in NO_EFFECT:
+            d.end_effect(change, kwargs.get(ATTR_TRANSITION))  # back to the colour it had before effects
+        elif d.effect and effect is None and (set(change) <= {"on", "brightness"} or (color_given and fx.uses_base_color(self._hub.effects[d.effect]))):
+            d.start_effect(d.effect, look, color_given)  # same effect: new brightness, or (Breathe...) new colour
+        elif d.effect and effect is None:
+            d.stop_effect()  # a colour for an effect with colours of its own (Fireplace...): the colour wins
+            d.send(look, max(kwargs.get(ATTR_TRANSITION) or 0, fx.FADE))
         else:
             d.stop_effect()
             if effect not in (None, *NO_EFFECT):
@@ -263,5 +283,5 @@ class CompanionLight(LightEntity):
             await b.set_look({"on": False}, why=f"{self.name} turned off")
             return
         d = self._hub.driver(self.original)
-        d.stop_effect()
+        d.stop_effect(remember=True)
         d.send({"on": False}, kwargs.get(ATTR_TRANSITION))

@@ -38,6 +38,18 @@ class EffectTests(unittest.TestCase):
         self.assertEqual((15, 100), (a["brightness"], b["brightness"]))
         self.assertEqual(3000, a["color_temp_kelvin"])
 
+    def test_mode_change_fades_and_loops_remember_their_hue(self):
+        p = fx.Player(self.built_in("colorloop"), {"hs_color": [100, 90], "brightness": 255}, fade=fx.FADE)
+        look, t, tr = p.next()
+        self.assertEqual((2.0, 2.0), (t, tr))  # already at least the fade
+        p2 = fx.Player({**self.built_in("breathe"), "speed": 10}, {"hs_color": [10, 50]}, fade=fx.FADE)
+        _, t, tr = p2.next()
+        self.assertEqual((fx.FADE, fx.FADE), (t, tr))  # a fast effect still fades in from the mode before
+        self.assertEqual({"hs_color": [120.0, 90]}, p.color_now())
+        self.assertTrue(fx.uses_base_color(self.built_in("breathe")))
+        self.assertFalse(fx.uses_base_color(self.built_in("fireplace")))
+        self.assertEqual({"on": True, "brightness": 9, "color_temp_kelvin": 3000}, fx.with_color({"on": True, "brightness": 9, "hs_color": [1, 2]}, {"color_temp_kelvin": 3000}))
+
     def test_validation(self):
         bad = fx.normalize_effect({"name": "X", "frames": [{"hue": 10, "kelvin": 3000}]})
         self.assertIn("Frame 1: a frame is a colour (hue) or a white (kelvin), not both.", fx.validate_effect(bad))

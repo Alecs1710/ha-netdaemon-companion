@@ -28,6 +28,26 @@ except ImportError:  # tests import this file on its own
 ORDERS = ("random", "sequence")
 FRAME_KEYS = ("hue", "hue_step", "saturation", "brightness", "kelvin", "time")
 MIN_FRAME = 0.3  # seconds; the light driver may stretch frames further (see lights.py)
+FADE = 1.0  # seconds: changing from one mode (effect, or none) to another fades at least this long
+COLOR_KEYS = ("hs_color", "color_temp_kelvin")
+
+
+def color_of(look: dict) -> dict:
+    return {k: look[k] for k in COLOR_KEYS if look.get(k)}
+
+
+def with_color(look: dict, color: dict) -> dict:
+    """A look with another colour (and its brightness and the rest kept)."""
+    return {**{k: v for k, v in look.items() if k not in COLOR_KEYS}, **color} if color else dict(look)
+
+
+def uses_base_color(effect: dict) -> bool:
+    """Whether the effect plays around the light's own colour (Breathe, Color loop), not colours of its own."""
+    return any("hue" not in f and "kelvin" not in f for f in effect.get("frames") or [])
+
+
+def loops_hue(effect: dict) -> bool:
+    return any("hue_step" in f for f in effect.get("frames") or [])
 
 BUILT_IN = [
     {"id": "fireplace", "name": "Fireplace", "speed": 1.0, "order": "random", "smooth": True,
@@ -94,7 +114,8 @@ def validate_effect(d: dict) -> list[str]:
 class Player:
     """Plays an effect: next() gives (look change, seconds until the next frame, transition)."""
 
-    def __init__(self, effect: dict, base: dict, seed: int | None = None) -> None:
+    def __init__(self, effect: dict, base: dict, seed: int | None = None, fade: float = 0.0) -> None:
+        self.fade = fade  # the first frame fades at least this long (from the mode before)
         self.fx = effect
         self.base = dict(base or {})
         self.rng = random.Random(seed)
@@ -130,4 +151,14 @@ class Player:
                 if self.base.get(k):
                     look[k] = self.base[k]
         t = max(MIN_FRAME, (self._pick(f.get("time"), 0, 3600) or 1.0) / self.fx["speed"])
-        return look, t, (t if self.fx["smooth"] else 0.0)
+        transition = t if self.fx["smooth"] else 0.0
+        if self.fade:
+            t, transition, self.fade = max(t, self.fade), max(transition, self.fade), 0.0
+        return look, t, transition
+
+    def color_now(self) -> dict:
+        """The colour to remember when leaving this effect: a hue loop remembers where it got to."""
+        c = color_of(self.base)
+        if loops_hue(self.fx):
+            c = {"hs_color": [round(self.hue, 1), (self.base.get("hs_color") or [0, 100])[1]]}
+        return c

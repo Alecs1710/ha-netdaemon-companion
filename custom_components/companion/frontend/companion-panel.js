@@ -53,6 +53,7 @@ const TARGET_KEYS = ["entity_id", "device_id", "area_id", "floor_id", "label_id"
 const BOND_MODES = [["mirror", "Mirror: all at once"], ["wave", "Wave: one after another"], ["random", "Random delay: each at its own moment"], ["independent", "Independent: effects run separately on each"]];
 const BOND_MANUAL = [["ask", "Ask (phone notification and here)"], ["apply", "Apply it to all"], ["keep", "Keep it until the bond changes"], ["snap", "Undo it (back to the bond)"], ["leave", "That light leaves the bond"]];
 const CALIBRATIONS = [["ceiling", "Ceiling: as vivid as the best"], ["average", "Average"], ["floor", "Floor: as the weakest, all match"], ["none", "None: same values to all"]];
+const KEEP_RULES = [["ask", "Ask which mode to keep"], ["newest", "The newest one's mode"], ["group", "The group's mode"]];
 const CAL_HUES = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330];
 const CAL_WHITES = [2700, 4000, 6000];
 const CAL_LEVELS = [64, 128, 255];
@@ -1124,7 +1125,11 @@ class CompanionPanel extends HTMLElement {
     const settings = this._form([
       { name: "pace", label: "Pace (seconds)", helper: "Companion sends at most one command per light this often; newer ones replace waiting ones. Raise it if lights lag or the network floods.", selector: { number: { mode: "slider", min: 0.1, max: 3, step: 0.1 } } },
       { name: "hide_originals", label: "Hide the original lights", helper: "Every light has a Companion light next to it (same device, with effects and bonds). Hide the originals so dashboards and voice use those.", selector: { boolean: {} } },
-    ], { ...info.settings }, async (v) => { settings.data = v; await this.ws({ type: "companion/lights/settings", settings: v }); });
+      { name: "bond_keep", label: "When bonding, the bond keeps", required: true, helper: "Joining a bond: “the newest” is the light joining, “the group” is the bond. Bonding two lights: the newest is the one you pick, the group is the one you started from.", selector: { select: { mode: "dropdown", options: KEEP_RULES.map(([value, label]) => ({ value, label })) } } },
+      { name: "bond_mode", label: "New bonds: how they follow", required: true, selector: { select: { mode: "dropdown", options: BOND_MODES.map(([value, label]) => ({ value, label })) } } },
+      { name: "bond_calibration", label: "New bonds: calibration", required: true, selector: { select: { mode: "dropdown", options: CALIBRATIONS.map(([value, label]) => ({ value, label })) } } },
+      { name: "bond_manual", label: "New bonds: when one is changed by hand", required: true, selector: { select: { mode: "dropdown", options: BOND_MANUAL.map(([value, label]) => ({ value, label })) } } },
+    ], { ...info.settings }, async (v) => { settings.data = v; this._lightsInfo.settings = v; await this.ws({ type: "companion/lights/settings", settings: v }); });
     const card = (title, intro, items, empty, button) => el("ha-card", {},
       el("div", { class: "card-header" }, el("h2", { text: title }), button || null),
       el("p", { class: "intro", text: intro }),
@@ -1137,14 +1142,29 @@ class CompanionPanel extends HTMLElement {
       el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Settings" })), el("div", { class: "card-content" }, settings)));
   }
 
+  // What a light (or its bond) is doing, from its Companion light: its effect, "on, no effect" or "off".
+  _modeText(entityId) {
+    const w = Object.values(this._hass.states).find((s) => s.attributes.original === entityId);
+    const s = w || this._hass.states[entityId];
+    if (!s || s.state !== "on") return "off";
+    return s.attributes.effect && s.attributes.effect !== "None" ? s.attributes.effect : "on, no effect";
+  }
+  _keepRule() { return this._lightsInfo?.settings?.bond_keep || "ask"; }
+
   _newBondDialog() {
-    let picked = [];
-    const form = this._form([{ name: "entities", label: "Bond these", helper: "Two or more of one kind (lights with lights). Ones already bonded bring their bond along.", selector: { entity: { multiple: true, domain: ["light", "switch", "input_boolean", "fan", "siren", "humidifier", "number", "input_number", "select", "input_select", "cover"] } } }],
-      { entities: [] }, (v) => { picked = v.entities || []; });
-    this._modal("Bond", form, el("div", { class: "buttons" },
+    let picked = [], keep = "";
+    const ask = this._keepRule() === "ask";
+    const keepForm = () => this._form([{ name: "keep", label: "The bond keeps the mode of", selector: { select: { mode: "dropdown", options: picked.map((e) => ({ value: e, label: `${this._name(e)}: ${this._modeText(e)}` })) } } }],
+      { keep: keep || picked[0] || "" }, (v) => { keep = v.keep; });
+    const keepBox = el("div");
+    const form = this._form([{ name: "entities", label: "Bond these", helper: `Two or more of one kind (lights with lights). Ones already bonded bring their bond along.${ask ? "" : ` The bond keeps ${this._keepRule() === "newest" ? "the last one's" : "the first one's"} mode (Settings).`}`, selector: { entity: { multiple: true, domain: ["light", "switch", "input_boolean", "fan", "siren", "humidifier", "number", "input_number", "select", "input_select", "cover"] } } }],
+      { entities: [] }, (v) => { picked = v.entities || []; if (!picked.includes(keep)) keep = picked[0] || ""; if (ask) keepBox.replaceChildren(...(picked.length > 1 ? [keepForm()] : [])); });
+    this._modal("Bond", form, keepBox, el("div", { class: "buttons" },
       el("ha-button", { appearance: "plain", onclick: () => this._closeModal() }, "Cancel"),
       el("ha-button", { onclick: async () => {
-        const r = await this.ws({ type: "companion/bonds/create", entity_ids: picked });
+        const rule = this._keepRule();
+        const chosen = ask ? keep || picked[0] : picked.length > 1 ? (rule === "newest" ? picked[picked.length - 1] : picked[0]) : null;
+        const r = await this.ws({ type: "companion/bonds/create", entity_ids: picked, keep: chosen });
         if (!r.ok) { this._toast(r.problems.join(" ")); return; }
         this._closeModal(); this._open("bond", r.bond.id);
       } }, "Bond")));
@@ -1152,7 +1172,7 @@ class CompanionPanel extends HTMLElement {
 
   async _bondEditor(view) {
     const ed = this._editing;
-    const info = await this.ws({ type: "companion/lights" });
+    const info = this._lightsInfo = await this.ws({ type: "companion/lights" });
     const b = info.bonds.find((x) => x.id === ed.originalId);
     if (!b) { this._editing = null; this._render(); return; }
     const s = { ...b.settings };
@@ -1177,8 +1197,17 @@ class CompanionPanel extends HTMLElement {
     });
     const add = this._form([{ name: "add", label: "Add to the bond", selector: { entity: { domain: [b.kind], exclude_entities: b.members } } }], {}, async (v) => {
       if (!v.add) return;
-      const r = await this.ws({ type: "companion/bonds/create", entity_ids: [b.members[0], v.add] });
-      if (!r.ok) this._toast(r.problems.join(" ")); else this._renderBody();
+      const join = async (keep) => {
+        const r = await this.ws({ type: "companion/bonds/create", entity_ids: [b.members[0], v.add], keep });
+        if (!r.ok) this._toast(r.problems.join(" ")); else this._renderBody();
+      };
+      const rule = this._keepRule();
+      if (rule !== "ask") { join(rule === "newest" ? v.add : b.members[0]); return; }
+      this._modal("Which mode should the bond keep?",
+        el("div", { class: "list" },
+          this._item({ icon: MDI.bond, head: `The bond's: ${this._modeText(b.members[0])}`, sub: b.name, onclick: () => { this._closeModal(); join(b.members[0]); } }),
+          this._item({ icon: MDI.bulb, head: `${this._name(v.add)}'s: ${this._modeText(v.add)}`, sub: "the light joining", onclick: () => { this._closeModal(); join(v.add); } })),
+        el("div", { class: "buttons" }, el("ha-button", { appearance: "plain", onclick: () => { this._closeModal(); this._renderBody(); } }, "Cancel")));
     });
     const members = b.members.map((m) => this._item({ icon: MDI.bulb, head: this._name(m), onclick: () => this._moreInfo(this._companionOf(info, m)),
       sub: b.kind !== "light" || b.settings.calibration === "none" ? m : b.calibrated[m] ? "calibrated" : "not calibrated with the others",

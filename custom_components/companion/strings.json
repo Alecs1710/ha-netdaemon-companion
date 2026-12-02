@@ -26,6 +26,14 @@
         "calibration": {
           "name": "Calibration",
           "description": "Lights: ceiling (as vivid as the best), average, floor (as the weakest) or none."
+        },
+        "keep": {
+          "name": "Keep the mode of",
+          "description": "The bond takes this entity's look and effect (or its bond's). By default: the bond's."
+        },
+        "start": {
+          "name": "Started from",
+          "description": "Without keep: the entity you started bonding from, so the setting (keep the newest or the group's mode) can decide."
         }
       }
     },

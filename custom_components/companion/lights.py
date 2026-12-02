@@ -29,7 +29,12 @@ from . import effects as fx
 
 _LOGGER = logging.getLogger(__name__)
 ECHO_SECONDS = 2.5  # reports this soon after Companion's command are the device answering it
-DEFAULT_SETTINGS = {"pace": 0.5, "hide_originals": False}
+DEFAULT_SETTINGS = {
+    "pace": 0.5, "hide_originals": False,
+    # Bonding: whose mode a bond keeps (ask, the newest member's, or the group's) and what new bonds start with.
+    "bond_keep": "ask", "bond_mode": "mirror", "bond_calibration": "ceiling", "bond_manual": "apply",
+}
+CHOICES = {"bond_keep": ("ask", "newest", "group"), "bond_mode": bl.MODES, "bond_calibration": cal.METHODS, "bond_manual": bl.MANUAL}
 
 
 class Driver:
@@ -43,6 +48,10 @@ class Driver:
         self._sender: asyncio.Task | None = None
         self._last = 0.0
         self.effect: str | None = None  # a Companion effect running on this light alone
+        self.effect_base: dict = {}  # the look it plays around (its brightness is the effect's peak)
+        self.resume: str | None = None  # the effect it had when turned off: it comes back when turned on
+        self.modes: dict[str, dict] = {}  # the colour each mode had last ("": no effect)
+        self._player: fx.Player | None = None
         self._fx: asyncio.Task | None = None
 
     def caps(self) -> dict:
@@ -106,26 +115,67 @@ class Driver:
 
     # ---- an effect on this light alone
 
-    def start_effect(self, effect_id: str, base: dict) -> bool:
+    def _remember_mode(self) -> None:
+        """Keep the colour of the mode it is in now, for when it comes back to it."""
+        if self.effect and self._player is not None:
+            self.modes[self.effect] = self._player.color_now()
+        elif not self.effect:
+            now = self.current()
+            if now.get("on") and fx.color_of(now):
+                self.modes[""] = fx.color_of(now)
+
+    def start_effect(self, effect_id: str, base: dict, color_given: bool = False) -> bool:
+        """Play an effect around base. Without a colour of its own (color_given), the effect gets the colour
+        it had the last time it played."""
         effect = self.hub.effects.get(effect_id)
         if effect is None:
             return False
-        self.stop_effect()
+        changing = effect_id != self.effect
+        self._remember_mode()
+        if not color_given:
+            # The colour this effect had last time; a first time after another effect: the colour from before effects.
+            remembered = self.modes.get(effect_id) or (self.modes.get("") if self.effect else None)
+            if remembered:
+                base = fx.with_color(base, remembered)
+        self.stop_effect(keep_resume=True)
         self.effect = effect_id
-        self._fx = self.hass.async_create_task(self._play(effect, base))
+        self.resume = None
+        self.effect_base = dict(base)
+        self._fx = self.hass.async_create_task(self._play(effect, base, fx.FADE if changing else 0.0))
         self.hub.changed()
         return True
 
-    def stop_effect(self) -> None:
+    def drop_waiting(self) -> None:
+        """Forget a command that has not been sent yet (an effect frame after the light was turned off)."""
+        self._outbox = None
+
+    def end_effect(self, change: dict, transition: float | None = None) -> None:
+        """Back to no effect ("None"): the colour it had before, fading, with what the change sets."""
+        base = {"on": True, **({"brightness": self.effect_base["brightness"]} if self.effect_base.get("brightness") else {})}
+        self._remember_mode()
+        self.stop_effect()
+        look = fx.with_color(base, self.modes.get("", {}))
+        self.send(bl.merge(look, change), max(transition or 0, fx.FADE))
+
+    def stop_effect(self, remember: bool = False, keep_resume: bool = False) -> None:
+        """Stop the effect. remember: it was turned off, so the effect comes back when it is turned on."""
+        if not remember and not keep_resume:
+            self.resume = None
+        elif self.effect:
+            self.resume = self.effect
+        self.drop_waiting()
         if self._fx and not self._fx.done():
             self._fx.cancel()
         self._fx = None
         if self.effect:
+            if self._player is not None:
+                self.modes[self.effect] = self._player.color_now()
             self.effect = None
             self.hub.changed()
+        self._player = None
 
-    async def _play(self, effect: dict, base: dict) -> None:
-        player = fx.Player(effect, base)
+    async def _play(self, effect: dict, base: dict, fade: float = 0.0) -> None:
+        player = self._player = fx.Player(effect, base, fade=fade)
         while True:
             look, t, transition = player.next()
             t = max(t, self.hub.pace)
@@ -148,6 +198,7 @@ class LightHub:
         self.listeners: list[Callable[[], None]] = []
         self._unsubs: list[Callable] = []
         self.wrappers: dict[str, Any] = {}  # real light -> its Companion light
+        self.is_bonded: Callable[[str], bool] = lambda _e: False  # set by the bonds (they run their own effects)
 
     @property
     def pace(self) -> float:
@@ -186,6 +237,8 @@ class LightHub:
         self.calibration = cal.Calibration(self.pairs)
         self.effects = {e["id"]: e for e in await self.hass.async_add_executor_job(self._read_effects)}
         self._unsubs.append(self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._on_state))
+        for entity_id, modes in (saved.get("modes") or {}).items():
+            self.driver(entity_id).modes = dict(modes)
         for entity_id, effect_id in (saved.get("running") or {}).items():
             st = self.hass.states.get(entity_id)
             base = self.driver(entity_id).current() if st else {}
@@ -194,7 +247,8 @@ class LightHub:
 
     def _persist(self) -> dict:
         return {"settings": self.settings, "pairs": self.pairs, "hidden": self.hidden,
-                "running": {e: d.effect for e, d in self.drivers.items() if d.effect}}
+                "running": {e: d.effect for e, d in self.drivers.items() if d.effect},
+                "modes": {e: d.modes for e, d in self.drivers.items() if d.modes}}
 
     def changed(self) -> None:
         self._store.async_delay_save(self._persist, 1)
@@ -218,11 +272,20 @@ class LightHub:
             w.async_write_ha_state()
         d = self.drivers.get(entity_id)
         new = event.data.get("new_state")
-        if d is not None and d.effect and new is not None:
-            # Turned off (or taken over) by hand: the effect stops.
+        if d is None or new is None:
+            return
+        ours = new.context is not None and new.context.id in d.ours
+        old = event.data.get("old_state")
+        if d.effect:
+            # Turned off by hand: the effect stops and comes back when the light is turned on again.
+            # Taken over by hand (another colour, say): the effect stops.
             actual = bl.look_of(new.state, dict(new.attributes), entity_id.split(".")[0])
-            if not d.is_echo(new.context, actual) and new.state != "unavailable":
+            if new.state == "off" and not ours:
+                d.stop_effect(remember=True)
+            elif not d.is_echo(new.context, actual) and new.state != "unavailable":
                 d.stop_effect()
+        elif d.resume and new.state == "on" and old is not None and old.state == "off" and not ours and not self.is_bonded(entity_id):
+            d.start_effect(d.resume, {**d.effect_base, "on": True})  # turned on with a switch, the app...
 
     # ---- effects
 
@@ -300,7 +363,14 @@ class LightHub:
         if "hide_originals" in change:
             self.settings["hide_originals"] = bool(change["hide_originals"])
             self.apply_hiding()
+        for key, allowed in CHOICES.items():
+            if change.get(key) in allowed:
+                self.settings[key] = change[key]
         self.changed()
+
+    def bond_defaults(self) -> dict:
+        """What a new bond starts with (Lights → Settings)."""
+        return {"mode": self.settings["bond_mode"], "calibration": self.settings["bond_calibration"], "manual": self.settings["bond_manual"]}
 
     def apply_hiding(self) -> None:
         """Hide the original lights that have a Companion light (and show them again when turned off)."""

@@ -6,6 +6,12 @@ bond:
         entity:
           multiple: true
           domain: [light, switch, input_boolean, fan, siren, humidifier, number, input_number, select, input_select, cover]
+    keep:
+      selector:
+        entity:
+    start:
+      selector:
+        entity:
     mode:
       selector:
         select:

@@ -72,6 +72,7 @@ class BondManager:
         self._state = HaStore(hass, 2, "companion.bonds2")
         self._old_state = HaStore(hass, 1, "companion.bonds")
         self.bonds: dict[str, Bond] = {}
+        hub.is_bonded = lambda e: self.bond_of(e) is not None
         self.questions: dict[str, dict] = {}
         self._unsubs: list[Callable] = []
         self._run = int(time.time())
@@ -134,9 +135,10 @@ class BondManager:
     def _snapshot(self) -> dict:
         return {"bonds": {bid: b.persist() for bid, b in self.bonds.items()}}
 
-    def changed(self, bond: Bond | None = None) -> None:
+    def changed(self, bond: Bond | None = None, also: list[str] | None = None) -> None:
+        """Save soon and refresh the Companion lights involved (also: ones that just left the bond)."""
         self._state.async_delay_save(self._snapshot, 1)
-        for e in (bond.members if bond else list(self.hub.wrappers)):
+        for e in (bond.members + list(also or []) if bond else list(self.hub.wrappers)):
             w = self.hub.wrappers.get(e)
             if w is not None and w.hass:
                 w.async_write_ha_state()
@@ -147,9 +149,39 @@ class BondManager:
 
     # ---- bonding
 
-    async def bond(self, entity_ids: list[str], settings: dict | None = None) -> Bond:
-        """Bond these together. Ones already in bonds bring their bonds along (the biggest one stays)."""
+    def state_of(self, entity_id: str) -> tuple[dict, str | None, dict]:
+        """What an entity shows now, as (look, Companion effect, colours per mode): its bond's, or its own."""
+        b = self.bond_of(entity_id)
+        if b is not None:
+            return dict(b.look), b.effect, dict(b.modes)
+        d = self.hub.driver(entity_id)
+        look = d.current()
+        if d.effect:  # the effect's own colour and peak brightness, not the frame it happens to be at
+            look = {**fx.with_color(look, fx.color_of(d.effect_base)), "on": True}
+            if d.effect_base.get("brightness"):
+                look["brightness"] = d.effect_base["brightness"]
+        return look, d.effect, dict(d.modes)
+
+    def keeper(self, start: str, other: str, rule: str) -> str:
+        """Whose mode a bond keeps by the setting. Joining a bond: the group is that bond, the newest is the one
+        joining. Two lone lights: the group is the one you started from, the newest the one you picked."""
+        if self.bond_of(other) is not None:
+            group, newest = other, start
+        elif self.bond_of(start) is not None:
+            group, newest = start, other
+        else:
+            group, newest = start, other
+        return newest if rule == "newest" else group
+
+    async def bond(self, entity_ids: list[str], settings: dict | None = None, keep: str | None = None, start: str | None = None) -> Bond:
+        """Bond these together. Ones already in bonds bring their bonds along (the biggest one stays).
+        keep: the entity whose mode (its look and effect, or its bond's) the bond takes. Without it and with
+        start (where you started bonding from), the setting decides; otherwise the bond's mode stays."""
         entity_ids = list(dict.fromkeys(entity_ids))
+        if keep is None and start in entity_ids and len(entity_ids) == 2:
+            other = entity_ids[1] if entity_ids[0] == start else entity_ids[0]
+            keep = self.keeper(start, other, self.hub.settings.get("bond_keep", "group"))
+        entity_ids = list(dict.fromkeys(entity_ids + ([keep] if keep and keep not in entity_ids else [])))
         kinds = {kind_of(e) for e in entity_ids}
         if len(kinds) > 1:
             raise BondError("A bond holds one kind of entity: " + ", ".join(sorted(kinds)) + " can't be bonded together.")
@@ -161,18 +193,29 @@ class BondManager:
         everyone = list(dict.fromkeys([m for b in existing for m in b.members] + entity_ids))
         if len(everyone) < 2:
             raise BondError("A bond needs at least two members.")
+        kept = self.state_of(keep) if keep else None
+        kept_from_bond = keep is not None and self.bond_of(keep) is not None
         if existing:
-            keep = max(existing, key=lambda b: len(b.members))
+            bond = max(existing, key=lambda b: len(b.members))
             for other in existing:
-                if other is not keep:
-                    await keep.absorb(other)
+                if other is not bond:
+                    await bond.absorb(other)
         else:
             bid = secrets.token_hex(4)
-            keep = self.bonds[bid] = Bond(self, bid, {"settings": normalize_settings(settings or {})})
+            bond = self.bonds[bid] = Bond(self, bid, {"settings": normalize_settings({**self.hub.bond_defaults(), **(settings or {})})})
         if settings:
-            keep.d = normalize_settings({**keep.d, **settings})
-        await keep.add([e for e in entity_ids if e not in keep.members])
-        return keep
+            bond.d = normalize_settings({**bond.d, **settings})
+        await bond.add([e for e in entity_ids if e not in bond.members])
+        if kept is not None:
+            look, effect, modes = kept
+            # A lone light's look is in its own terms; a bond's look already is in bond terms.
+            bond.look = dict(look) if kept_from_bond else bond.transform.to_reference(look, keep)
+            bond.effect = effect
+            bond.modes = {**bond.modes, **modes}
+            bond.trace("note", f"Keeps the mode of {bond._friendly(keep)}" + (f" ({self.hub.effects[effect]['name']})" if effect in self.hub.effects else ""), keep)
+            bond.refresh()
+            self.changed(bond)
+        return bond
 
     async def unbond(self, entity_ids: list[str], restore: bool = True) -> None:
         for e in entity_ids:
@@ -189,10 +232,10 @@ class BondManager:
         self.changed(bond)
         return bond
 
-    def dissolve(self, bond: Bond) -> None:
+    def dissolve(self, bond: Bond, also: list[str] | None = None) -> None:
         bond.stop_tasks()
         self.bonds.pop(bond.id, None)
-        self.changed(bond)
+        self.changed(bond, also)
 
     def recalibrated(self) -> None:
         """Calibration changed: every bond sends its look again through the new maps."""
@@ -263,10 +306,13 @@ class Bond:
         self.snapshots: dict[str, dict] = dict(saved.get("snapshots") or {})
         self.look: dict = dict(saved.get("look") or {"on": False})
         self.effect: str | None = saved.get("effect")
+        self.modes: dict[str, dict] = dict(saved.get("modes") or {})  # the colour each mode had last ("": none)
+        self._player: fx.Player | None = None
         self._kept: dict[str, dict] = {}
         self._pending: dict[str, Callable] = {}
         self._propagation: asyncio.Task | None = None
         self._fx: list[asyncio.Task] = []
+        self._later: list[asyncio.TimerHandle] = []  # effect frames waiting for their delay (wave, random)
         self._applies: collections.deque = collections.deque(maxlen=LOOP_LIMIT)
         self._apply_paused_until = 0.0
         self._transform: cal.Transform | None = None
@@ -281,7 +327,7 @@ class Bond:
         return " + ".join(self._friendly(e) for e in self.members) or "empty bond"
 
     def persist(self) -> dict:
-        return {"settings": self.d, "members": self.members, "snapshots": self.snapshots, "look": self.look, "effect": self.effect}
+        return {"settings": self.d, "members": self.members, "snapshots": self.snapshots, "look": self.look, "effect": self.effect, "modes": self.modes}
 
     def trace(self, kind: str, text: str, entity: str | None = None, trigger: str = "") -> None:
         self.m.trace(self, kind, text, entity, trigger)
@@ -335,27 +381,39 @@ class Bond:
         """Change the bond's look. source: the member it came from (already looks like it)."""
         change = dict(change)
         effect = change.pop("effect", MISSING)
-        self.look = bl.merge(self.look, change)
+        old, new, native = self.effect, self.effect, None
+        color_given = bool(fx.color_of(change))
         if effect is not MISSING:
             eid = self.hub.effect_id(effect)
-            if eid:
-                self.effect = eid
-                self.look.pop("effect", None)
-            elif effect in NO_EFFECT:
-                self.effect = None
-                self.look.pop("effect", None)
+            new = eid if eid else None
+            native = effect if not eid and effect not in NO_EFFECT else None
+        elif old and color_given and not fx.uses_base_color(self.hub.effects.get(old) or {}):
+            new = None  # a colour for an effect with colours of its own (Fireplace...): the colour wins
+        fade = None
+        if new != old:
+            # Each mode keeps its colour: remember the one we leave, come back to the one we go to.
+            self.modes[old or ""] = self._player.color_now() if old and self._player else fx.color_of(self.look)
+            remembered = self.modes.get(new or "") or (self.modes.get("") if old else None)
+            if remembered and not color_given:
+                self.look = fx.with_color(self.look, remembered)
+            fade = fx.FADE
+        self.look = bl.merge(self.look, change)
+        self.effect = new
+        if effect is not MISSING:
+            if native:
+                self.look["effect"] = native
             else:
-                self.effect = None
-                self.look["effect"] = effect
-        if not self.look.get("on"):
-            self.effect = None
+                self.look.pop("effect", None)
+        # Off keeps the effect: turning the bond on again plays it again ("None" clears it).
         self.stop_tasks()
+        if source is not None and not self.look.get("on"):
+            self.hub.driver(source).drop_waiting()  # it is off already: no late effect frame for it
         if why:
             self.trace("action", why, source)
         if self.effect and self.look.get("on"):
-            self._start_effect()
+            self._start_effect(fade or 0.0)
         else:
-            self._spread(self.look, [e for e in self.members if e != source])
+            self._spread(self.look, [e for e in self.members if e != source or fade], fade)
         self.m.changed(self)
 
     def refresh(self) -> None:
@@ -374,10 +432,13 @@ class Bond:
         for t in self._fx:
             t.cancel()
         self._fx = []
+        for h in self._later:
+            h.cancel()
+        self._later = []
         if self._propagation and not self._propagation.done():
             self._propagation.cancel()
 
-    def _start_effect(self) -> None:
+    def _start_effect(self, fade: float = 0.0) -> None:
         """Independent: every member runs its own copy; otherwise one series spread in the bond's mode."""
         effect = self.hub.effects.get(self.effect)
         if effect is None:
@@ -385,12 +446,14 @@ class Bond:
             return
         if self.d["mode"] == "independent":
             for i, e in enumerate(list(self.members)):
-                self._fx.append(self.hass.async_create_task(self._play(effect, [e], seed=i)))
+                self._fx.append(self.hass.async_create_task(self._play(effect, [e], seed=i, fade=fade)))
         else:
-            self._fx.append(self.hass.async_create_task(self._play(effect, None)))
+            self._fx.append(self.hass.async_create_task(self._play(effect, None, fade=fade)))
 
-    async def _play(self, effect: dict, only: list[str] | None, seed: int | None = None) -> None:
-        player = fx.Player(effect, self.look, seed=seed)
+    async def _play(self, effect: dict, only: list[str] | None, seed: int | None = None, fade: float = 0.0) -> None:
+        player = fx.Player(effect, self.look, seed=seed, fade=fade)
+        if not only or only == self.members[:1]:
+            self._player = player  # its colour is remembered when the bond leaves this effect
         while True:
             look, t, transition = player.next()
             t = max(t, self.hub.pace)
@@ -401,7 +464,8 @@ class Bond:
                 if delay <= 0:
                     self._send(e, look, transition)
                 else:
-                    self.hass.loop.call_later(delay, lambda e=e: self._send(e, look, transition))
+                    self._later.append(self.hass.loop.call_later(delay, lambda e=e: self._send(e, look, transition)))
+            self._later = [h for h in self._later if not h.cancelled() and h.when() > self.hass.loop.time()]
             await asyncio.sleep(t)
 
     # ---- membership
@@ -450,10 +514,10 @@ class Bond:
             # One member is not a bond: the last one stays as it is.
             self.trace("note", "The bond is gone (one member left)")
             self.snapshots.clear()
-            self.m.dissolve(self)
+            self.m.dissolve(self, entities)
             return
         self.refresh()
-        self.m.changed(self)
+        self.m.changed(self, entities)
 
     # ---- changes by hand
 
@@ -464,6 +528,20 @@ class Bond:
         actual = bl.look_of(new_state.state, dict(new_state.attributes), kind_of(entity_id))
         driver = self.hub.driver(entity_id)
         by_person = new_state.context is not None and new_state.context.user_id is not None
+        ours = new_state.context is not None and new_state.context.id in driver.ours
+        if new_state.state == "off" and self.look.get("on") and not ours and self.kind in bl.TOGGLES:
+            # Turning one member off turns the bond off, right away, even while an effect runs (whatever the
+            # setting for changes by hand: an effect would otherwise turn it back on).
+            if entity_id in self._pending:
+                self._pending.pop(entity_id)()
+            self.hass.async_create_task(self.set_look({"on": False}, source=entity_id, why=f"{self._friendly(entity_id)} was turned off: the bond turns off"))
+            return
+        if new_state.state == "on" and not self.look.get("on") and not ours and self.kind in bl.TOGGLES:
+            # Turning one on turns the bond on, with the effect it had.
+            if entity_id in self._pending:
+                self._pending.pop(entity_id)()
+            self.hass.async_create_task(self.set_look({"on": True}, source=None if self.effect else entity_id, why=f"{self._friendly(entity_id)} was turned on: the bond turns on"))
+            return
         if driver.is_echo(new_state.context, actual):
             return
         if self._fx and not by_person and driver.expect is not None and time.monotonic() - driver.expect[0] < 5:
@@ -510,7 +588,8 @@ class Bond:
         if choice == "apply":
             ref = self.transform.to_reference(actual, entity_id)
             change = {k: v for k, v in ref.items() if k in ("on", "brightness", "hs_color", "color_temp_kelvin", "value", "position")}
-            change["effect"] = actual.get("effect")
+            if self.look.get("on") or not self.effect:
+                change["effect"] = actual.get("effect")  # (turning a member on keeps the bond's effect)
             await self.set_look(change, source=entity_id, why=f"Change on {name} applied to the whole bond ({why})")
         elif choice == "leave":
             self.trace("action", f"{name} leaves the bond and keeps its setting ({why})", entity_id)

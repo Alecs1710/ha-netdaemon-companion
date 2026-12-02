@@ -197,7 +197,9 @@ def _register_services(hass: HomeAssistant) -> None:
     async def bond(call):
         extra = {k: call.data[k] for k in SETTINGS if k in call.data}
         try:
-            await _companion(hass).bonds.bond(_originals(hass, call.data["entity_id"]), extra or None)
+            keep = _originals(hass, [call.data["keep"]])[0] if call.data.get("keep") else None
+            start = _originals(hass, [call.data["start"]])[0] if call.data.get("start") else None
+            await _companion(hass).bonds.bond(_originals(hass, call.data["entity_id"]), extra or None, keep, start)
         except BondError as e:
             raise HomeAssistantError(str(e)) from e
 
@@ -210,7 +212,7 @@ def _register_services(hass: HomeAssistant) -> None:
         for b in {m.bond_of(e) for e in _originals(hass, call.data["entity_id"])} - {None}:
             await m.set_settings(b.id, extra)
 
-    hass.services.async_register(DOMAIN, "bond", bond, vol.Schema({vol.Required("entity_id"): entities, **settings}))
+    hass.services.async_register(DOMAIN, "bond", bond, vol.Schema({vol.Required("entity_id"): entities, vol.Optional("keep"): cv.entity_id, vol.Optional("start"): cv.entity_id, **settings}))
     hass.services.async_register(DOMAIN, "unbond", unbond, vol.Schema({vol.Required("entity_id"): entities, vol.Optional("restore", default=True): bool}))
     hass.services.async_register(DOMAIN, "bond_settings", bond_settings, vol.Schema({vol.Required("entity_id"): entities, **settings}))
 
@@ -451,12 +453,14 @@ async def ws_lights(hass, connection, msg):
     connection.send_result(msg["id"], _lights_info(hass))
 
 
-@websocket_api.websocket_command({vol.Required("type"): "companion/bonds/create", vol.Required("entity_ids"): [str], vol.Optional("settings"): dict})
+@websocket_api.websocket_command({vol.Required("type"): "companion/bonds/create", vol.Required("entity_ids"): [str], vol.Optional("settings"): dict, vol.Optional("keep"): vol.Any(str, None), vol.Optional("start"): vol.Any(str, None)})
 @websocket_api.require_admin
 @websocket_api.async_response
 async def ws_bond_create(hass, connection, msg):
     try:
-        b = await _companion(hass).bonds.bond(_originals(hass, msg["entity_ids"]), msg.get("settings"))
+        keep = _originals(hass, [msg["keep"]])[0] if msg.get("keep") else None
+        start = _originals(hass, [msg["start"]])[0] if msg.get("start") else None
+        b = await _companion(hass).bonds.bond(_originals(hass, msg["entity_ids"]), msg.get("settings"), keep, start)
     except BondError as e:
         connection.send_result(msg["id"], {"ok": False, "problems": [str(e)]})
         return
@@ -511,9 +515,9 @@ async def ws_effect_try(hass, connection, msg):
     else:
         d = c.lights.driver(real)
         if effect:
-            d.start_effect(effect["id"], {**d.current(), "on": True})
-        else:
-            d.stop_effect()
+            d.start_effect(effect["id"], {**d.current(), **({"brightness": d.effect_base["brightness"]} if d.effect and d.effect_base.get("brightness") else {}), "on": True})
+        elif d.effect:
+            d.end_effect({})
     connection.send_result(msg["id"], {"ok": True})
 
 

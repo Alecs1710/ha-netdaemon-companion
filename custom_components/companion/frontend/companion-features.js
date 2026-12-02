@@ -26,12 +26,50 @@ class CompanionBondFeature extends HTMLElement {
     const out = {};
     for (const s of Object.values(this._hass.states)) {
       const a = s.attributes;
-      if (s.entity_id.startsWith("light.") && a.original) out[a.original] = a;
+      if (s.entity_id.startsWith("light.") && a.original) out[a.original] = { ...a, state: s.state };
     }
     return out;
   }
 
   _name(id) { return String(this._hass.states[id]?.attributes?.friendly_name || id).trim(); }
+
+  // What a light (or its bond) is doing: its effect, "no effect" or "off".
+  _mode(info, id) {
+    const a = info[id];
+    if (!a || a.state === "off") return "off";
+    return a.effect && a.effect !== "None" ? a.effect : "on, no effect";
+  }
+  _group(info, id) { return [id, ...(info[id]?.bonded_with || [])].map((x) => this._name(x)).join(" + "); }
+
+  // Which of the two modes the bond keeps: a small dialog over the page, in Home Assistant's colours.
+  _ask(title, choices) {
+    return new Promise((resolve) => {
+      const shade = document.createElement("div");
+      shade.style.cssText = "position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px";
+      const box = document.createElement("div");
+      box.style.cssText = "background:var(--card-background-color,var(--ha-card-background,#fff));color:var(--primary-text-color);border-radius:var(--ha-dialog-border-radius,28px);padding:24px;max-width:420px;width:100%;box-shadow:0 8px 24px rgba(0,0,0,.35);font-family:var(--ha-font-family-body,Roboto,sans-serif)";
+      const h = document.createElement("div");
+      h.textContent = title;
+      h.style.cssText = "font-size:20px;margin-bottom:16px";
+      box.append(h);
+      const close = (v) => { shade.remove(); resolve(v); };
+      for (const [value, label] of choices) {
+        const b = document.createElement("button");
+        b.textContent = label;
+        b.style.cssText = "display:block;width:100%;text-align:left;margin:8px 0;padding:12px 16px;border:none;border-radius:12px;cursor:pointer;font:inherit;font-size:15px;background:var(--secondary-background-color);color:var(--primary-text-color)";
+        b.onclick = () => close(value);
+        box.append(b);
+      }
+      const cancel = document.createElement("button");
+      cancel.textContent = "Cancel";
+      cancel.style.cssText = "margin-top:8px;padding:8px 12px;border:none;background:none;cursor:pointer;font:inherit;color:var(--primary-color)";
+      cancel.onclick = () => close(null);
+      box.append(cancel);
+      shade.onclick = (e) => { if (e.target === shade) close(null); };
+      shade.append(box);
+      document.body.append(shade);
+    });
+  }
 
   _menu(label, value, options, onPick) {
     if (customElements.get("ha-control-select-menu")) {
@@ -90,7 +128,15 @@ class CompanionBondFeature extends HTMLElement {
       for (const orig of Object.keys(info).sort((x, y) => this._name(x).localeCompare(this._name(y)))) {
         if (orig !== me && !seen.has(orig)) options.push({ value: orig, label: this._name(orig) });
       }
-      row.append(this._menu("Bond with…", "", options, (v) => call("bond", { entity_id: [me, v] })));
+      row.append(this._menu("Bond with…", "", options, async (v) => {
+        // Lights → Settings → When bonding: ask here, or let Companion keep the newest's or the group's mode.
+        if ((info[me]?.bond_keep || "ask") !== "ask") { call("bond", { entity_id: [me, v], start: me }); return; }
+        const keep = await this._ask("Which mode should the bond keep?", [
+          [v, `${this._group(info, v)}: ${this._mode(info, v)}`],
+          [me, `${this._name(me)}: ${this._mode(info, me)}`]]);
+        if (keep) call("bond", { entity_id: [me, v], keep });
+        else { this._key = null; this._draw(); }
+      }));
     }
     this.shadowRoot.replaceChildren(Object.assign(document.createElement("style"), { textContent: `
       :host { display: block; }
