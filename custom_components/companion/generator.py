@@ -279,11 +279,16 @@ def normalize_pool(defn):
     d.pop("member_of", None)  # stored in the parent pools, not here
     d["include"] = _pool_rows(d.get("include"))
     d["exclude"] = _pool_rows(d.get("exclude"))
-    for key in ("shape", "members_shape"):
-        if d.get(key):
-            d[key] = str(d[key])
-        else:
-            d.pop(key, None)
+    if d.pop("members_shape", None):  # 2.4 collections: "holds pools of one shape" is now "require same type"
+        d["same_type"] = True
+    if d.get("same_type"):
+        d["same_type"] = True
+    else:
+        d.pop("same_type", None)
+    if d.get("shape"):
+        d["shape"] = str(d["shape"])
+    else:
+        d.pop("shape", None)
     if d.get("shape"):
         d["slots"] = {str(k): _slot_value(v) for k, v in (d.get("slots") or {}).items() if _slot_value(v)}
     else:
@@ -604,18 +609,8 @@ def validate_pool(defn, pools=None, shapes=None, pool_shapes=None):
                         errors.append(f"Slot '{label}': '{v}' is not an entity id.")
                     elif slot.get("domain") and v.split(".")[0] not in slot["domain"]:
                         errors.append(f"Slot '{label}': {v} is not a {' or '.join(slot['domain'])}.")
-    if d.get("members_shape"):
-        if shapes is not None and d["members_shape"] not in shapes:
-            errors.append(f"There is no shape '{d['members_shape']}'.")
-        for row in d["include"]:
-            other = {k: v for k, v in row["target"].items() if k != "pool_id"}
-            if other or row.get("only"):
-                errors.append(f"A collection only holds pools (of shape {d['members_shape']}), not entities, areas or devices.")
-                break
-        if pool_shapes is not None:
-            for x in [x for row in d["include"] for x in row["target"].get("pool_id", [])]:
-                if pool_shapes.get(x) != d["members_shape"]:
-                    errors.append(f"'{x}' is not a pool of shape {d['members_shape']}, so it cannot be in this collection.")
+    if d.get("same_type"):
+        errors.extend(same_type_problems(d, pool_shapes, shapes))
     for key, label in (("include", "Contains"), ("exclude", "Leave out")):
         for i, row in enumerate(d[key], 1):
             where = f"{label} {i}"
@@ -626,6 +621,59 @@ def validate_pool(defn, pools=None, shapes=None, pool_shapes=None):
                 if not DOMAIN.match(dom):
                     errors.append(f"{where}: '{dom}' is not a domain (like light).")
     return errors
+
+
+def element_type(kind, value, pool_shapes=None):
+    """The type of one element of a pool: an entity's domain, or a pool's blueprint (None: not known yet)."""
+    if kind == "entity_id":
+        return ("domain", value.split(".")[0])
+    if kind == "pool_id":
+        shape = (pool_shapes or {}).get(value)
+        return ("shape", shape) if shape else ("pool", None)
+    return None
+
+
+def first_type(d, pool_shapes=None):
+    """With "require same type", the first entity or pool a pool contains sets the type of all the others."""
+    for row in d.get("include") or []:
+        for kind in ("entity_id", "pool_id"):
+            for v in row["target"].get(kind) or []:
+                return element_type(kind, v, pool_shapes)
+    return None
+
+
+def same_type_problems(d, pool_shapes=None, shapes=None):
+    want = first_type(d, pool_shapes)
+    if want is None:
+        return []
+    def label(t):
+        if t[0] == "domain":
+            return f"a {t[1]}"
+        if t[0] == "shape":
+            name = ((shapes or {}).get(t[1]) or {}).get("name") or t[1]
+            return f"a pool made from the blueprint {name}"
+        return "a pool without a blueprint"
+    out = []
+    for row in d["include"]:
+        for kind in ("entity_id", "pool_id"):
+            for v in row["target"].get(kind) or []:
+                t = element_type(kind, v, pool_shapes)
+                if pool_shapes is None and kind == "pool_id" and want[0] != "domain":
+                    continue  # can't tell without the other pools
+                if t != want:
+                    out.append(f"Same type is required: {v} is not {label(want)} like the first element.")
+        if want[0] != "domain" and any(row["target"].get(k) for k in ("area_id", "device_id", "floor_id", "label_id")):
+            out.append("Same type is required: this pool holds pools, so areas, devices, floors and labels can't be added.")
+    return out
+
+
+def effective_rows(d):
+    """Rows as they resolve: with "require same type" and an entity first, areas and devices only add that domain."""
+    rows = d.get("include") or []
+    t = first_type(d) if d.get("same_type") else None
+    if t and t[0] == "domain":
+        rows = [r if r.get("only") else {**r, "only": [t[1]]} for r in rows]
+    return rows
 
 
 # ---------------------------------------------------------------- generation
@@ -751,7 +799,7 @@ def model_pool(defn):
     p = normalize_pool(defn)
     slot_rows = [pool_slot_target(p)] if pool_slot_target(p) else []
     return {"id": p["id"], "name": p["name"],
-            "include": [_model_target(t) for t in slot_rows] + [_model_target({**r["target"], **({"only": r["only"]} if r.get("only") else {})}) for r in p["include"]],
+            "include": [_model_target(t) for t in slot_rows] + [_model_target({**r["target"], **({"only": r["only"]} if r.get("only") else {})}) for r in effective_rows(p)],
             "exclude": [_model_target({**r["target"], **({"only": r["only"]} if r.get("only") else {})}) for r in p["exclude"]]}
 
 

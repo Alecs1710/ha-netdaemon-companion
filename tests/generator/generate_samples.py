@@ -21,7 +21,8 @@ for shape in shapes.values():
 pools = [generator.normalize_pool(yaml.safe_load(p.read_text(encoding="utf-8"))) for p in sorted((samples / "pools").glob("*.yaml"))]
 pool_ids = {p["id"] for p in pools}
 pool_shapes = {p["id"]: p.get("shape") for p in pools}
-slots_of = {p["id"]: generator.slot_names(shapes[p.get("shape") or p.get("members_shape")]) for p in pools if (p.get("shape") or p.get("members_shape")) in shapes}
+_sid = lambda p: p.get("shape") or ((generator.first_type(p, pool_shapes) or (None, None))[1] if p.get("same_type") else None)  # noqa: E731
+slots_of = {p["id"]: generator.slot_names(shapes[_sid(p)]) for p in pools if _sid(p) in shapes}
 for p in pools:
     problems = generator.validate_pool(p, pool_ids, shapes, pool_shapes)
     if problems:

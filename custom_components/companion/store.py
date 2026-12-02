@@ -158,11 +158,17 @@ class Store:
     def slots_of(self) -> dict[str, list[str]]:
         """Pools an automation can run For each, with the slot names it can use."""
         shapes = self._shapes_map()
+        pool_shapes = self._pool_shapes()
         out = {}
         for p in self.list_pools(with_parents=False):
-            shape = shapes.get(p.get("shape") or p.get("members_shape") or "")
-            if shape and not p.get("broken"):
-                out[p["id"]] = generator.slot_names(shape)
+            if p.get("broken"):
+                continue
+            sid = p.get("shape")
+            if not sid and p.get("same_type"):  # a pool of pools made from one blueprint runs for each of them
+                t = generator.first_type(p, pool_shapes)
+                sid = t[1] if t and t[0] == "shape" else None
+            if sid in shapes:
+                out[p["id"]] = generator.slot_names(shapes[sid])
         return out
 
     def get(self, kind: str, item_id: str) -> dict:
@@ -384,7 +390,7 @@ class Store:
             if users:
                 return [f"'{item_id}' is used by: {', '.join(users)}. Remove it there first."]
         if kind == "shape":
-            users = [f"pool {p['name']}" for p in self.list_pools(with_parents=False) if item_id in (p.get("shape"), p.get("members_shape"))]
+            users = [f"pool {p['name']}" for p in self.list_pools(with_parents=False) if item_id == p.get("shape")]
             users += [f"shape {x['name']}" for x in self.list_shapes() if x["id"] != item_id and any(sl.get("shape") == item_id for sl in x["slots"])]
             if users:
                 return [f"'{item_id}' is used by: {', '.join(users)}. Remove it there first."]
@@ -523,7 +529,6 @@ class Store:
                     pass
         for p in pools:
             add_shape(p.get("shape"))
-            add_shape(p.get("members_shape"))
         shapes = []
         for sid in shape_ids:
             try:

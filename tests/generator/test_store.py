@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "custom_components" / "companion"))
+import generator  # noqa: E402
 import store as store_module  # noqa: E402
 
 RUNTIME = pathlib.Path(__file__).resolve().parents[2] / "custom_components" / "companion" / "runtime"
@@ -165,10 +166,18 @@ class StoreTests(unittest.TestCase):
         self.assertEqual([], self.store.save("pool", phone)[0])
         self.assertIn("Fill the slot 'power'.", self.store.save("pool", {**phone, "id": "x", "slots": {"switch": "switch.y"}})[0])
         self.assertIn("Slot 'switch': light.y is not a switch.", self.store.save("pool", {**phone, "id": "x", "slots": {"switch": "light.y", "power": "sensor.p"}})[0])
-        chargers = {"id": "chargers", "name": "Chargers", "members_shape": "smart_switch", "include": [{"target": {"pool_id": ["laptop", "phone"]}}]}
+        chargers = {"id": "chargers", "name": "Chargers", "same_type": True, "include": [{"target": {"pool_id": ["laptop", "phone"]}}]}
         self.assertEqual([], self.store.save("pool", chargers)[0])
-        self.assertIn("'living_lights' is not a pool of shape smart_switch, so it cannot be in this collection.",
+        self.assertIn("Same type is required: living_lights is not a pool made from the blueprint Smart switch like the first element.",
                       self.store.save("pool", POOL)[0] or self.store.save("pool", {**chargers, "include": [{"target": {"pool_id": ["laptop", "living_lights"]}}]}, original_id="chargers")[0])
+        old = generator.normalize_pool({"id": "c", "name": "C", "members_shape": "smart_switch", "include": []})
+        self.assertTrue(old["same_type"])  # 2.4 collections become pools that require the same type
+        self.assertNotIn("members_shape", old)
+        lamps = {"id": "lamps", "name": "Lamps", "same_type": True, "include": [{"target": {"entity_id": ["light.a"]}}, {"target": {"area_id": ["kitchen"]}}]}
+        self.assertEqual([], self.store.save("pool", lamps)[0])
+        self.assertEqual(["light"], generator.effective_rows(generator.normalize_pool(lamps))[1]["only"])  # areas add only lights
+        self.assertIn("Same type is required: switch.b is not a light like the first element.",
+                      self.store.save("pool", {**lamps, "include": [{"target": {"entity_id": ["light.a", "switch.b"]}}]}, original_id="lamps")[0])
         auto = {"id": "charge", "name": "Charge until full", "for_each": "chargers",
                 "triggers": [{"type": "number", "target": {"slot_id": ["power"]}, "below": 5, "for": 600}],
                 "actions": [{"type": "service", "service": "switch.turn_off", "target": {"slot_id": ["switch"]}},

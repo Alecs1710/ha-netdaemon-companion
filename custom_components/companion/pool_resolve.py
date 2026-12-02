@@ -41,7 +41,9 @@ def resolve(hass: HomeAssistant, target: dict, pools: dict[str, dict], index=Non
 
 def resolve_pool(hass: HomeAssistant, pool: dict, pools: dict[str, dict], index=None, path: frozenset = frozenset()) -> set[str]:
     index = index if index is not None else _index(hass)
-    rows = list(pool.get("include") or [])
+    from .generator import effective_rows
+
+    rows = list(effective_rows(pool))
     slots = [v for v in (pool.get("slots") or {}).values() if v]
     if slots:
         rows.append({"target": {"entity_id": [v for v in slots if not v.startswith("pool:")], "pool_id": [v[5:] for v in slots if v.startswith("pool:")]}})
