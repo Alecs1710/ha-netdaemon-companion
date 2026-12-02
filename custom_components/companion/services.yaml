@@ -1,17 +1,4 @@
-bond_join:
-  fields:
-    bond_id:
-      required: true
-      example: bedroom
-      selector:
-        text:
-    entity_id:
-      required: true
-      selector:
-        entity:
-          multiple: true
-          domain: [light, switch, input_boolean, fan, siren, humidifier, number, input_number, select, input_select, cover]
-bond_leave:
+bond:
   fields:
     entity_id:
       required: true
@@ -19,14 +6,44 @@ bond_leave:
         entity:
           multiple: true
           domain: [light, switch, input_boolean, fan, siren, humidifier, number, input_number, select, input_select, cover]
+    mode:
+      selector:
+        select:
+          options: [mirror, wave, random, independent]
+    calibration:
+      selector:
+        select:
+          options: [ceiling, average, floor, none]
+unbond:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          multiple: true
     restore:
       default: true
       selector:
         boolean:
-bond_dissolve:
+bond_settings:
   fields:
-    bond_id:
+    entity_id:
       required: true
-      example: bedroom
       selector:
-        text:
+        entity:
+          multiple: true
+    mode:
+      selector:
+        select:
+          options: [mirror, wave, random, independent]
+    delay:
+      selector:
+        number: {min: 0, max: 30, step: 0.1, unit_of_measurement: s}
+    calibration:
+      selector:
+        select:
+          options: [ceiling, average, floor, none]
+    manual:
+      selector:
+        select:
+          options: [apply, ask, keep, snap, leave]

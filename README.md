@@ -52,15 +52,28 @@ Companion add-on and remove this repository from the add-on store's repositories
   - An action on a pool only reaches entities of its own kind: `light.turn_off` on a pool only turns off
     its lights.
   - In C#, use `Pools.Entities("id")` or `run.Pool("id")`.
-- **Shapes and collections:** a shape is a blueprint for pools (named slots such as switch and power).
-  A pool with a shape fills the slots; a collection holds pools of one shape. An automation can run **for
-  each** member and use its slots ("its power", `run.Slot("power")` in C#).
-- **Bonds:** live groups of lights, switches, numbers, selects or covers (like with like) that change
-  together, members added one by one or from pools (live), all at once, as a wave, at random
-  moments, or independently. Lights join and leave on the go (and go back to how they were when they
-  leave). Effects such as Fireplace run across the bond. A change made by hand can be applied to all, kept,
-  undone, or make the light leave, or Companion asks on your phone. Each bond is a light in Home Assistant;
-  use `companion.bond_join` / `bond_leave` / `bond_dissolve` in scripts and dashboards.
+- **Blueprints and same-type pools:** a blueprint is the layout of a pool (named slots such as switch and
+  power). A pool made from a blueprint fills the slots. A pool can **require the same type**: everything in
+  it must be like its first element (only lights, or only pools made from one blueprint), and areas or
+  devices then add only that kind. An automation can run **for each** pool in such a pool and use its
+  slots ("its power", `run.Slot("power")` in C#).
+- **Companion lights:** every light gets a Companion light on the same device: the same light, plus
+  Companion's effects and bonds, and **pacing** (at most one command per light every 0.5 s by default;
+  newer commands replace waiting ones, so sliders and effects can't flood Zigbee or Wi-Fi). Optionally hide
+  the originals.
+- **Effects** are files you edit in the panel: frames of colour (hue, or a hue step for loops), white or
+  brightness, each a value or a random range, with times, played in order or at random, faded or not, at
+  any **speed**. Fireplace, Candle, Breathe and Color loop come as editable examples.
+- **Bonds:** entities of one kind that change together: all at once, as a wave, at random moments, or
+  each running its own copy of an effect. Bonds have no names: bond a light with another (in the panel, with
+  `companion.bond`, or with the **Companion bond** feature on any light tile card) and they are bonded;
+  bond one with a bonded light and it joins (bonds merge); one left alone is no longer bonded. Leaving puts
+  a member back as it was. A change made by hand can be applied to all, kept, undone, or make it leave, or
+  Companion asks on your phone. Use `companion.bond`, `companion.unbond` and `companion.bond_settings`.
+- **Calibration:** match two lights by eye (colours, pale colours, whites, brightness) and Companion learns
+  how to make them look alike. Calibrations chain (A~B and B~C match A and C; the panel suggests calibrating
+  them directly). Each bond uses only its members: **ceiling** is as vivid and bright as its best member,
+  **floor** as its weakest (so all match), **average** in between, or **none**.
 - **Export / Import:** a `.yaml` file per automation or pool. An automation's export includes the pools
   it uses. Import reuses identical pools and renames different ones.
 - **Timeline:** every run, grouped: the trigger, each condition (met or not, with the actual values), and
@@ -82,8 +95,10 @@ Companion add-on and remove this repository from the add-on store's repositories
 | `netdaemon/runtime/` | The C# runtime shipped with Companion, copied here when you apply. |
 | `netdaemon/model.json` | Your automations and pools as NetDaemon runs them; reloaded live. Don't edit it. |
 | `netdaemon/automations/Code.cs` | Your C# blocks, compiled by NetDaemon. Don't edit it. |
-| `shapes/*.yaml` | Your shapes (pool blueprints). |
-| `bonds/*.yaml` | Your bonds' settings (who is in them and their saved states are kept by Home Assistant). |
+| `shapes/*.yaml` | Your pool blueprints. |
+| `effects/*.yaml` | Your light effects (edit them in the panel or here). |
+
+Bonds, calibration and light settings are kept by Home Assistant (`.storage/companion.*`).
 | `traces/*.jsonl`, `manifest.json` | What ran and why (kept 14 days), and the map. |
 
 NetDaemon compiles all automations together. If a **C# block** has a mistake, none of them run until it's
@@ -93,7 +108,7 @@ fixed. Companion shows the compiler error at the top of the panel.
 
 | Path | What |
 |---|---|
-| `custom_components/companion/` | The integration: setup, websocket API (`__init__.py`), files and deploys (`store.py`), NetDaemon via the Supervisor (`supervisor.py`), YAML → model and C# (`generator.py`), kill switches (`switch.py`), bonds (`bonds.py`, `bond_logic.py`, `light.py`, `select.py`) |
+| `custom_components/companion/` | The integration: setup, websocket API (`__init__.py`), files and deploys (`store.py`), NetDaemon via the Supervisor (`supervisor.py`), YAML → model and C# (`generator.py`), kill switches (`switch.py`), lights and bonds (`lights.py` drivers and pacing, `light.py` Companion lights, `bonds.py`, `bond_logic.py`, `effects.py`, `calibration.py`); the tile card feature is `frontend/companion-features.js` |
 | `custom_components/companion/frontend/` | The sidebar panel (`companion-panel.js`), using Home Assistant's own elements |
 | `custom_components/companion/runtime/` | C# runtime: `Companion.Runtime` (triggers, conditions, actions, targets, pools) and `Companion.Tracing` |
 | `tests/generator/` | Python tests for the generator and store, sample automations and pools |

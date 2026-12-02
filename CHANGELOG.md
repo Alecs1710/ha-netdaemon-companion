@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.0.0
+
+- **Companion lights:** every light gets a Companion light on the same device, with Companion's effects and bonds. Optionally hide the originals (Lights → Settings).
+- **No more flooding:** every command Companion sends goes through the light's own queue: at most one per light every 0.5 s (adjustable), and only the newest waiting one is sent. 20 quick slider moves become 2 commands.
+- **Effects are editable files:** frames of colour, white or brightness with times, in order or at random, faded or not, with a speed. Fireplace no longer flashes pale (it stays at full saturation), Candle uses warm whites, and Color loop fades hue by hue.
+- **Bonds rebuilt:** no names, nothing refers to them. Bond lights with each other and they are bonded; bonding with a bonded light joins (bonds merge); one left alone is no longer bonded. One kind per bond. The **Companion bond** tile card feature puts Bond with… / Leave / mode on every light card. Services: `companion.bond`, `companion.unbond`, `companion.bond_settings` (replacing `bond_join`, `bond_leave`, `bond_dissolve`). Your 2.x bonds are kept (their old light and mode select are removed). Bonds no longer follow pools live: `companion.bond` takes the entities at that moment.
+- **Calibration:** match two lights by eye and bonds make them look alike, through chains of calibrated lights too. Per bond: ceiling (as vivid as its best member), floor (as its weakest), average or none.
+- **Pools:** "Require same type" (everything like the first element; areas and devices add only that kind) replaces collections, and shapes are now called blueprints, with **New pool** on each. Existing collections are converted.
+- Changes by hand that bounce between members (4 in 15 s) are no longer applied for a minute, and a device reporting back in its own rounding is no longer taken for a change by hand.
+
 ## 2.4.0
 
 - **Bonds take pools:** everything of a bondable kind in the chosen pools is a member, live. A light added to an area (or a device to a label) that the pool covers joins on its own; one that drops out goes back to how it was. Taking a pool member out by hand keeps it out until you add it again.

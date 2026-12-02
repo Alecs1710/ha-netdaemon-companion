@@ -11,41 +11,61 @@
     }
   },
   "services": {
-    "bond_join": {
-      "name": "Join a bond",
-      "description": "Add lights or switches to a bond. Their state is saved and they take on the bond's look.",
+    "bond": {
+      "name": "Bond",
+      "description": "Bond entities of one kind so they change together. Ones already bonded bring their bond along (bonds merge).",
       "fields": {
-        "bond_id": {
-          "name": "Bond",
-          "description": "The bond's id."
-        },
         "entity_id": {
           "name": "Entities",
-          "description": "Lights or switches to add."
+          "description": "Two or more, or one to join the bond of another."
+        },
+        "mode": {
+          "name": "Mode",
+          "description": "Mirror, wave, random delay or independent."
+        },
+        "calibration": {
+          "name": "Calibration",
+          "description": "Lights: ceiling (as vivid as the best), average, floor (as the weakest) or none."
         }
       }
     },
-    "bond_leave": {
-      "name": "Leave a bond",
-      "description": "Take lights or switches out of their bond.",
+    "unbond": {
+      "name": "Unbond",
+      "description": "Take entities out of their bond. A bond left with one member is gone.",
       "fields": {
         "entity_id": {
           "name": "Entities",
-          "description": "Lights or switches to take out."
+          "description": "The entities to take out."
         },
         "restore": {
           "name": "Restore",
-          "description": "Put them back the way they were before joining."
+          "description": "Put them back as they were before they joined."
         }
       }
     },
-    "bond_dissolve": {
-      "name": "Dissolve a bond",
-      "description": "Take every member out of a bond and restore them; the bond itself stays.",
+    "bond_settings": {
+      "name": "Bond settings",
+      "description": "Change the settings of the bonds these entities are in.",
       "fields": {
-        "bond_id": {
-          "name": "Bond",
-          "description": "The bond's id."
+        "entity_id": {
+          "name": "Entities",
+          "description": "Any member of the bond."
+        },
+        "mode": {
+          "name": "Mode",
+          "description": "Mirror, wave, random delay or independent."
+        },
+        "delay": {
+          "name": "Delay",
+          "description": "Seconds between members (wave) or the longest random delay."
+        },
+        "calibration": {
+          "name": "Calibration",
+          "description": "Ceiling, average, floor or none."
+        },
+        "manual": {
+          "name": "Changes by hand",
+          "description": "apply, ask, keep, snap (undo) or leave."
         }
       }
     }

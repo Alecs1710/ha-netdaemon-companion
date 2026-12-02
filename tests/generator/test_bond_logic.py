@@ -49,17 +49,6 @@ class BondLogicTests(unittest.TestCase):
         r = b.delays("random", 50, 2, random.Random(1))
         self.assertTrue(all(0 <= x <= 2 for x in r) and len(set(r)) == 50)
 
-    def test_effects_stay_in_range_and_follow_the_bond_brightness(self):
-        fire = b.Effect("fireplace", {"brightness": 128}, seed=3)
-        for _ in range(200):
-            look, interval = fire.next()
-            self.assertTrue(1 <= look["brightness"] <= 128)
-            self.assertTrue(16 <= look["hs_color"][0] <= 32)
-            self.assertGreaterEqual(interval, b.MIN_INTERVAL)
-        loop = b.Effect("colorloop", {"hs_color": [350, 100]})
-        self.assertEqual(2.0, loop.next()[0]["hs_color"][0])
-        self.assertEqual({"on": True, "brightness": 255, "color_temp_kelvin": 3000}, {**b.Effect("breathe", {"color_temp_kelvin": 3000}).next()[0], "brightness": 255})
-
 
 class SimilarInputsTests(unittest.TestCase):
     def test_numbers_selects_covers_and_toggles_sync_like_with_like(self):

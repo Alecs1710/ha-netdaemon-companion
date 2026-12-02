@@ -1,13 +1,15 @@
-"""Bonds: live groups of lights (or switches) that change together.
+"""Bonds: entities of one kind that change together. They have no name and nothing refers to them: a bond is
+just "these lights are bonded". Bonding a light with one in a bond makes it join (bonding two bonded lights
+merges their bonds), and a bond left with one member is gone.
 
-A bond has a look (on/off, brightness, colour, effect). Members follow it in the bond's mode: all at once
-(mirror), one after another (wave), each after a random delay (random), or, for effects, each running its own
-copy (independent). Joining saves a light's state; leaving restores it. A change made to a member by hand is
-noticed (Companion's own commands are not) and handled as the bond says: apply it to all, keep it, undo it,
-let the light leave, or ask, with a phone notification that has buttons.
+A bond has a look (on/off, brightness, colour, effect) in its own reference terms (see calibration.py); each
+member gets it through its calibration. Members follow in the bond's mode: all at once (mirror), one after
+another (wave), each after a random delay (random), or, for effects, each running its own copy (independent).
+Joining saves an entity's state; leaving restores it. A change made to a member by hand is noticed
+(Companion's own commands are not) and handled as the bond says: apply it to all, keep it, undo it, let the
+member leave, or ask, with a phone notification that has buttons.
 
-Bonds run in this integration, not in NetDaemon: they need real Home Assistant entities (a light per bond)
-and react to every state change. What they do is written to the same Timeline.
+Bonds run in this integration, not in NetDaemon, and write to the same Timeline.
 """
 
 from __future__ import annotations
@@ -20,116 +22,107 @@ import logging
 import pathlib
 import secrets
 import time
-from typing import Any, Callable
+from typing import Callable
 
 import yaml
 from homeassistant.const import EVENT_STATE_CHANGED
-from homeassistant.core import Context, Event, HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.storage import Store as HaStore
 
 from . import bond_logic as bl
+from . import calibration as cal
+from . import effects as fx
 
 _LOGGER = logging.getLogger(__name__)
-ECHO_SECONDS = 2.5  # changes this soon after Companion's own command count as its echo
 DEBOUNCE = 1.2  # a change by hand is handled once it settles (dimming sends many updates)
+LOOP_LIMIT = 4  # this many automatic "apply to all" within LOOP_WINDOW means the members are echoing
+LOOP_WINDOW = 15
 MISSING = object()
-EFFECT_BY_LABEL = {label: key for key, label in bl.EFFECTS.items()}
 NO_EFFECT = (None, "", "none", "None", "off", "Off")
+SETTINGS = {"mode": "mirror", "delay": 0.5, "manual": "apply", "notify": [], "timeout": 120, "default": "apply", "calibration": "ceiling"}
 
 
-def normalize_bond(d: dict) -> dict:
-    d = dict(d or {})
-    out = {
-        "id": str(d.get("id") or ""),
-        "name": str(d.get("name") or "").strip(),
-        "mode": d.get("mode") if d.get("mode") in bl.MODES else "mirror",
-        "delay": max(0.0, min(30.0, float(d.get("delay") if d.get("delay") not in (None, "") else 0.5))),
-        "manual": d.get("manual") if d.get("manual") in bl.MANUAL else "ask",
-        "notify": [str(x) for x in d.get("notify") or [] if x],
-        "timeout": max(10, min(3600, int(d.get("timeout") or 120))),
-        "default": d.get("default") if d.get("default") in bl.CHOICES else "apply",
-        "pools": [str(x) for x in d.get("pools") or [] if x],
+def normalize_settings(d: dict) -> dict:
+    d = {**SETTINGS, **{k: v for k, v in (d or {}).items() if k in SETTINGS and v is not None}}
+    return {
+        "mode": d["mode"] if d["mode"] in bl.MODES else "mirror",
+        "delay": max(0.0, min(30.0, float(d["delay"] if d["delay"] != "" else 0.5))),
+        "manual": d["manual"] if d["manual"] in bl.MANUAL else "apply",
+        "notify": [str(x) for x in d["notify"] or [] if x],
+        "timeout": max(10, min(3600, int(d["timeout"] or 120))),
+        "default": d["default"] if d["default"] in bl.CHOICES else "apply",
+        "calibration": d["calibration"] if d["calibration"] in cal.METHODS else "ceiling",
     }
-    return out
 
 
-def validate_bond(d: dict) -> list[str]:
-    from .generator import ID
+def kind_of(entity_id: str) -> str:
+    return entity_id.split(".")[0]
 
-    errors = []
-    if not d["name"]:
-        errors.append("Give the bond a name.")
-    if not ID.match(d["id"]):
-        errors.append("The id may only contain lowercase letters, digits and _.")
-    return errors
+
+class BondError(Exception):
+    pass
 
 
 class BondManager:
-    def __init__(self, hass: HomeAssistant, base: pathlib.Path, store=None) -> None:
+    def __init__(self, hass: HomeAssistant, base: pathlib.Path, hub) -> None:
         self.hass = hass
-        self.store = store  # Companion's file store, for pool definitions
-        self._sync_handle = None
-        self.folder = base / "bonds"
+        self.hub = hub
+        self.old_folder = base / "bonds"
         self.traces = base / "traces"
-        self._state = HaStore(hass, 1, "companion.bonds")
+        self._state = HaStore(hass, 2, "companion.bonds2")
+        self._old_state = HaStore(hass, 1, "companion.bonds")
         self.bonds: dict[str, Bond] = {}
         self.questions: dict[str, dict] = {}
-        self.adders: dict[str, Callable] = {}  # platform -> async_add_entities
-        self.entity_factories: dict[str, Callable] = {}  # platform -> (bond) -> entity
-        self.entities: dict[tuple[str, str], Any] = {}  # (platform, bond id) -> entity
         self._unsubs: list[Callable] = []
         self._run = int(time.time())
 
     # ---- loading and saving
 
-    def _read_all(self) -> list[dict]:
-        out = []
-        for path in sorted(self.folder.glob("*.yaml")):
-            try:
-                data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-                data.setdefault("id", path.stem)
-                out.append(normalize_bond(data))
-            except (OSError, ValueError, yaml.YAMLError) as e:
-                _LOGGER.warning("Cannot read bond %s: %s", path, e)
-        return out
-
     async def async_load(self) -> None:
-        defs = await self.hass.async_add_executor_job(self._read_all)
-        saved = await self._state.async_load() or {}
-        for d in defs:
-            self.bonds[d["id"]] = Bond(self, d, saved.get(d["id"], {}))
+        saved = await self._state.async_load()
+        if saved is None:
+            saved = await self._migrate()
+        for bid, b in (saved.get("bonds") or {}).items():
+            if len(b.get("members") or []) >= 2:
+                self.bonds[bid] = Bond(self, bid, b)
         self._unsubs.append(self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._on_state))
         self._unsubs.append(self.hass.bus.async_listen("mobile_app_notification_action", self._on_notification_action))
-        # Pools are live: a light added to an area (or a device to a label) joins bonds that use that pool.
-        for event in ("entity_registry_updated", "device_registry_updated", "area_registry_updated", "label_registry_updated"):
-            self._unsubs.append(self.hass.bus.async_listen(event, lambda _e: self.sync_soon()))
-        self.sync_soon(2)
         for bond in self.bonds.values():
             bond.resume()
 
-    @callback
-    def sync_soon(self, delay: float = 5) -> None:
-        """Bring bonds that use pools in line with what the pools cover now (debounced)."""
-        if self._sync_handle:
-            self._sync_handle.cancel()
-        self._sync_handle = self.hass.loop.call_later(delay, lambda: self.hass.async_create_task(self.sync_pools()))
+    async def _migrate(self) -> dict:
+        """Companion 2.x bonds had names and their own light: keep who was in them and how they behaved."""
+        out: dict = {"bonds": {}}
+        try:
+            old = await self.hass.async_add_executor_job(self._read_old)
+            state = await self._old_state.async_load() or {}
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("Could not read the old bonds: %s", e)
+            return out
+        for d in old:
+            s = state.get(d.get("id"), {})
+            members = list(s.get("members") or [])
+            if len(members) >= 2:
+                out["bonds"][secrets.token_hex(4)] = {"settings": normalize_settings(d), "members": members,
+                                                      "snapshots": s.get("snapshots") or {}, "look": s.get("look") or {"on": False}}
+        from homeassistant.helpers import entity_registry as er
 
-    async def sync_pools(self) -> None:
-        self._sync_handle = None
-        if self.store is None or not any(b.d["pools"] for b in self.bonds.values()):
-            return
-        from .pool_resolve import _index, resolve_pool
+        reg = er.async_get(self.hass)
+        for e in list(reg.entities.values()):
+            if e.platform == "companion" and str(e.unique_id).startswith("bond_"):
+                reg.async_remove(e.entity_id)
+        if old:
+            await self.hass.async_add_executor_job(lambda: self.old_folder.rename(self.old_folder.with_name("bonds.old")))
+        await self._state.async_save(out)
+        return out
 
-        pools = {p["id"]: p for p in await self.hass.async_add_executor_job(self.store.list_pools, False) if not p.get("broken")}
-        index = _index(self.hass)
-        for bond in list(self.bonds.values()):
-            if bond.d["pools"] or bond.from_pools:
-                covered = set()
-                for pid in bond.d["pools"]:
-                    if pid in pools:
-                        covered |= resolve_pool(self.hass, pools[pid], pools, index, frozenset({pid}))
-                bond.from_pools = sorted(e for e in covered if e.split(".")[0] in bl.DOMAINS)
-                await bond.sync()
+    def _read_old(self) -> list[dict]:
+        out = []
+        for path in sorted(self.old_folder.glob("*.yaml")) if self.old_folder.exists() else []:
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            data.setdefault("id", path.stem)
+            out.append(data)
+        return out
 
     async def async_unload(self) -> None:
         for u in self._unsubs:
@@ -139,99 +132,89 @@ class BondManager:
         await self._state.async_save(self._snapshot())
 
     def _snapshot(self) -> dict:
-        return {bid: b.persist() for bid, b in self.bonds.items()}
+        return {"bonds": {bid: b.persist() for bid, b in self.bonds.items()}}
 
     def changed(self, bond: Bond | None = None) -> None:
-        """Save the live state soon and refresh the bond's entities and the panel."""
         self._state.async_delay_save(self._snapshot, 1)
-        for (platform, bid), entity in list(self.entities.items()):
-            if bond is None or bid == bond.id:
-                if entity.hass:
-                    entity.async_write_ha_state()
+        for e in (bond.members if bond else list(self.hub.wrappers)):
+            w = self.hub.wrappers.get(e)
+            if w is not None and w.hass:
+                w.async_write_ha_state()
         self.hass.bus.async_fire("companion_bonds_updated", {"bond": bond.id if bond else None})
-
-    def _write_def(self, d: dict) -> None:
-        self.folder.mkdir(parents=True, exist_ok=True)
-        (self.folder / f"{d['id']}.yaml").write_text(yaml.safe_dump(d, sort_keys=False, allow_unicode=True), encoding="utf-8")
-
-    async def save(self, d: dict, members: list[str] | None, original_id: str | None) -> tuple[list[str], dict]:
-        d = normalize_bond(d)
-        problems = validate_bond(d)
-        if not problems and d["id"] != original_id and d["id"] in self.bonds:
-            problems = [f"A bond with the id '{d['id']}' already exists."]
-        if problems:
-            return problems, d
-        if original_id and original_id != d["id"] and original_id in self.bonds:
-            await self.delete(original_id, keep_members=True)
-        await self.hass.async_add_executor_job(self._write_def, d)
-        bond = self.bonds.get(d["id"])
-        if bond is None:
-            bond = self.bonds[d["id"]] = Bond(self, d, {})
-            self._add_entities(bond)
-        else:
-            bond.d = d
-        if members is not None:
-            bond.explicit = list(dict.fromkeys(members))
-            bond.excluded = [e for e in bond.excluded if e not in members]
-        await self.sync_pools() if bond.d["pools"] else None
-        await bond.sync()
-        bond.trace("note", "Settings saved", trigger="panel")
-        self.changed(bond)
-        return [], d
-
-    async def delete(self, bond_id: str, keep_members: bool = False) -> None:
-        bond = self.bonds.pop(bond_id, None)
-        if bond is None:
-            return
-        if not keep_members:
-            await bond._remove(list(bond.members))
-        bond.stop_tasks()
-        await self.hass.async_add_executor_job(lambda: (self.folder / f"{bond_id}.yaml").unlink(missing_ok=True))
-        from homeassistant.helpers import entity_registry as er
-
-        registry = er.async_get(self.hass)
-        for key in [k for k in self.entities if k[1] == bond_id]:
-            entity = self.entities.pop(key)
-            if entity.entity_id and registry.async_get(entity.entity_id):
-                registry.async_remove(entity.entity_id)
-        self.changed()
-
-    def _add_entities(self, bond: Bond) -> None:
-        for platform, add in self.adders.items():
-            if (platform, bond.id) not in self.entities:
-                entity = self.entity_factories[platform](self, bond)
-                self.entities[(platform, bond.id)] = entity
-                add([entity])
-
-    def register_platform(self, platform: str, add: Callable, factory: Callable) -> None:
-        self.adders[platform] = add
-        self.entity_factories[platform] = factory
-        for bond in self.bonds.values():
-            self._add_entities(bond)
-
-    def entity_id(self, platform: str, bond_id: str) -> str | None:
-        e = self.entities.get((platform, bond_id))
-        return e.entity_id if e else None
 
     def bond_of(self, entity_id: str) -> Bond | None:
         return next((b for b in self.bonds.values() if entity_id in b.members), None)
+
+    # ---- bonding
+
+    async def bond(self, entity_ids: list[str], settings: dict | None = None) -> Bond:
+        """Bond these together. Ones already in bonds bring their bonds along (the biggest one stays)."""
+        entity_ids = list(dict.fromkeys(entity_ids))
+        kinds = {kind_of(e) for e in entity_ids}
+        if len(kinds) > 1:
+            raise BondError("A bond holds one kind of entity: " + ", ".join(sorted(kinds)) + " can't be bonded together.")
+        if kinds - set(bl.DOMAINS):
+            raise BondError(f"{', '.join(sorted(kinds))} can't be bonded.")
+        existing = list(dict.fromkeys(b for e in entity_ids if (b := self.bond_of(e)) is not None))
+        if existing and existing[0].kind != next(iter(kinds)):
+            raise BondError(f"That bond holds {existing[0].kind} entities.")
+        everyone = list(dict.fromkeys([m for b in existing for m in b.members] + entity_ids))
+        if len(everyone) < 2:
+            raise BondError("A bond needs at least two members.")
+        if existing:
+            keep = max(existing, key=lambda b: len(b.members))
+            for other in existing:
+                if other is not keep:
+                    await keep.absorb(other)
+        else:
+            bid = secrets.token_hex(4)
+            keep = self.bonds[bid] = Bond(self, bid, {"settings": normalize_settings(settings or {})})
+        if settings:
+            keep.d = normalize_settings({**keep.d, **settings})
+        await keep.add([e for e in entity_ids if e not in keep.members])
+        return keep
+
+    async def unbond(self, entity_ids: list[str], restore: bool = True) -> None:
+        for e in entity_ids:
+            if (b := self.bond_of(e)) is not None:
+                await b.remove([e], restore)
+
+    async def set_settings(self, bond_id: str, change: dict) -> Bond:
+        bond = self.bonds[bond_id]
+        old = bond.d
+        bond.d = normalize_settings({**bond.d, **change})
+        if bond.d["calibration"] != old["calibration"] or bond.d["mode"] != old["mode"]:
+            bond.refresh()
+        bond.trace("note", "Settings changed: " + ", ".join(f"{k} {v}" for k, v in change.items()))
+        self.changed(bond)
+        return bond
+
+    def dissolve(self, bond: Bond) -> None:
+        bond.stop_tasks()
+        self.bonds.pop(bond.id, None)
+        self.changed(bond)
+
+    def recalibrated(self) -> None:
+        """Calibration changed: every bond sends its look again through the new maps."""
+        for b in self.bonds.values():
+            if b.kind == "light":
+                b.refresh()
 
     # ---- events
 
     @callback
     def _on_state(self, event: Event) -> None:
         entity_id = event.data.get("entity_id")
-        for bond in self.bonds.values():
-            if entity_id in bond.members:
-                bond.member_changed(entity_id, event.data.get("new_state"))
+        if entity_id in self.hub.calibrating:
+            return
+        bond = self.bond_of(entity_id)
+        if bond is not None:
+            bond.member_changed(entity_id, event.data.get("new_state"))
 
     @callback
     def _on_notification_action(self, event: Event) -> None:
         action = str(event.data.get("action") or "")
-        if not action.startswith("COMPANION_"):
-            return
-        parts = action.split("_")
-        if len(parts) == 3:
+        if action.startswith("COMPANION_") and len(parts := action.split("_")) == 3:
             self.hass.async_create_task(self.answer(parts[1], parts[2].lower()))
 
     async def answer(self, token: str, choice: str) -> bool:
@@ -244,7 +227,7 @@ class BondManager:
         for svc in q.get("notified", []):
             domain, service = svc.split(".", 1)
             self.hass.async_create_task(self.hass.services.async_call(domain, service, {"message": "clear_notification", "data": {"tag": f"companion_{token}"}}))
-        if bond is not None and choice in bl.CHOICES:
+        if bond is not None and choice in bl.CHOICES and q["entity"] in bond.members:
             await bond.resolve(q["entity"], choice, f"answered: {choice}")
         self.changed(bond)
         return True
@@ -270,70 +253,64 @@ class BondManager:
 
 
 class Bond:
-    def __init__(self, manager: BondManager, d: dict, saved: dict) -> None:
+    def __init__(self, manager: BondManager, bond_id: str, saved: dict) -> None:
         self.m = manager
         self.hass = manager.hass
-        self.d = d
-        self.members: list[str] = list(saved.get("members") or [])  # who is in it now
-        self.explicit: list[str] = list(saved.get("explicit", self.members))  # added one by one
-        self.excluded: list[str] = list(saved.get("excluded") or [])  # from a pool, but taken out by hand
-        self.from_pools: list[str] = list(saved.get("from_pools") or [])
+        self.hub = manager.hub
+        self.id = bond_id
+        self.d = normalize_settings(saved.get("settings") or {})
+        self.members: list[str] = list(saved.get("members") or [])
         self.snapshots: dict[str, dict] = dict(saved.get("snapshots") or {})
         self.look: dict = dict(saved.get("look") or {"on": False})
         self.effect: str | None = saved.get("effect")
-        self._expect: dict[str, tuple[float, dict]] = {}
-        self._ours: dict[str, collections.deque] = {}  # entity -> ids of Companion's recent commands
         self._kept: dict[str, dict] = {}
         self._pending: dict[str, Callable] = {}
         self._propagation: asyncio.Task | None = None
         self._fx: list[asyncio.Task] = []
+        self._applies: collections.deque = collections.deque(maxlen=LOOP_LIMIT)
+        self._apply_paused_until = 0.0
+        self._transform: cal.Transform | None = None
+        self._transform_of: tuple | None = None
 
     @property
-    def id(self) -> str:
-        return self.d["id"]
+    def kind(self) -> str:
+        return kind_of(self.members[0]) if self.members else ""
 
     @property
     def name(self) -> str:
-        return self.d["name"]
+        return " + ".join(self._friendly(e) for e in self.members) or "empty bond"
 
     def persist(self) -> dict:
-        return {"members": self.members, "explicit": self.explicit, "excluded": self.excluded, "from_pools": self.from_pools,
-                "snapshots": self.snapshots, "look": self.look, "effect": self.effect}
+        return {"settings": self.d, "members": self.members, "snapshots": self.snapshots, "look": self.look, "effect": self.effect}
 
     def trace(self, kind: str, text: str, entity: str | None = None, trigger: str = "") -> None:
         self.m.trace(self, kind, text, entity, trigger)
-
-    def _caps(self, entity_id: str) -> dict:
-        st = self.hass.states.get(entity_id)
-        return bl.capabilities(entity_id.split(".")[0], st.attributes if st else {})
-
-    def _current(self, entity_id: str) -> dict:
-        st = self.hass.states.get(entity_id)
-        return bl.look_of(st.state if st else None, dict(st.attributes) if st else {}, entity_id.split(".")[0])
 
     def _friendly(self, entity_id: str) -> str:
         st = self.hass.states.get(entity_id)
         return st.attributes.get("friendly_name", entity_id) if st else entity_id
 
+    @property
+    def transform(self) -> cal.Transform:
+        method = self.d["calibration"] if self.kind == "light" else "none"
+        key = (tuple(self.members), method, id(self.hub.calibration))
+        if self._transform is None or self._transform_of != key:
+            self._transform = cal.Transform(self.hub.calibration, self.members, method)
+            self._transform_of = key
+        return self._transform
+
     def native_effects(self) -> list[str]:
         out: set[str] = set()
         for e in self.members:
-            out.update(x for x in self._caps(e)["effects"] if x not in NO_EFFECT)
+            out.update(x for x in self.hub.driver(e).caps()["effects"] if x not in NO_EFFECT)
         return sorted(out)
 
     # ---- sending
 
-    async def _send(self, entity_id: str, look: dict, transition: float | None = None) -> None:
-        domain, service, data = bl.command(look, self._caps(entity_id), transition)
-        if service is None:
-            return  # nothing in this look applies to this kind of entity
-        self._expect[entity_id] = (time.monotonic(), look)
-        context = Context()
-        self._ours.setdefault(entity_id, collections.deque(maxlen=30)).append(context.id)
-        try:
-            await self.hass.services.async_call(domain, service, {"entity_id": entity_id, **data}, blocking=False, context=context)
-        except Exception as e:  # noqa: BLE001 - one failing light must not stop the bond
-            self.trace("error", f"{self._friendly(entity_id)}: {e}", entity_id)
+    def _send(self, entity_id: str, look: dict, transition: float | None = None) -> None:
+        if entity_id in self.hub.calibrating:
+            return
+        self.hub.driver(entity_id).send(self.transform.to_member(look, entity_id), transition)
 
     def _spread(self, look: dict, targets: list[str], transition: float | None = None) -> None:
         """Send a look to members in the bond's mode (all at once, as a wave, or at random)."""
@@ -348,19 +325,21 @@ class Bond:
                 wait = delay - (time.monotonic() - start)
                 if wait > 0:
                     await asyncio.sleep(wait)
-                await self._send(e, look, transition)
+                self._send(e, look, transition)
 
         self._propagation = self.hass.async_create_task(run())
 
     # ---- the look
 
     async def set_look(self, change: dict, source: str | None = None, why: str = "") -> None:
+        """Change the bond's look. source: the member it came from (already looks like it)."""
         change = dict(change)
         effect = change.pop("effect", MISSING)
         self.look = bl.merge(self.look, change)
         if effect is not MISSING:
-            if effect in EFFECT_BY_LABEL or effect in bl.EFFECTS:
-                self.effect = EFFECT_BY_LABEL.get(effect, effect)
+            eid = self.hub.effect_id(effect)
+            if eid:
+                self.effect = eid
                 self.look.pop("effect", None)
             elif effect in NO_EFFECT:
                 self.effect = None
@@ -379,6 +358,14 @@ class Bond:
             self._spread(self.look, [e for e in self.members if e != source])
         self.m.changed(self)
 
+    def refresh(self) -> None:
+        """Send the look to everyone again (after members, calibration or mode changed)."""
+        self.stop_tasks()
+        if self.effect and self.look.get("on"):
+            self._start_effect()
+        else:
+            self._spread(self.look, list(self.members))
+
     def resume(self) -> None:
         if self.effect and self.look.get("on") and self.members:
             self._start_effect()
@@ -391,96 +378,81 @@ class Bond:
             self._propagation.cancel()
 
     def _start_effect(self) -> None:
-        """Companion's effects. Independent: every member runs its own; else one series spread in the mode."""
-        name = self.effect
-        self.trace("note", f"Effect {bl.EFFECTS.get(name, name)} started ({self.d['mode']})")
+        """Independent: every member runs its own copy; otherwise one series spread in the bond's mode."""
+        effect = self.hub.effects.get(self.effect)
+        if effect is None:
+            self.effect = None
+            return
         if self.d["mode"] == "independent":
             for i, e in enumerate(list(self.members)):
-                self._fx.append(self.hass.async_create_task(self._effect_loop(name, [e], seed=i)))
+                self._fx.append(self.hass.async_create_task(self._play(effect, [e], seed=i)))
         else:
-            self._fx.append(self.hass.async_create_task(self._effect_loop(name, None)))
+            self._fx.append(self.hass.async_create_task(self._play(effect, None)))
 
-    async def _effect_loop(self, name: str, only: list[str] | None, seed: int | None = None) -> None:
-        fx = bl.Effect(name, self.look, seed=seed)
+    async def _play(self, effect: dict, only: list[str] | None, seed: int | None = None) -> None:
+        player = fx.Player(effect, self.look, seed=seed)
         while True:
-            look, interval = fx.next()
-            interval = max(interval, bl.MIN_INTERVAL)
+            look, t, transition = player.next()
+            t = max(t, self.hub.pace)
+            transition = min(transition, t) if transition else None
             targets = only or list(self.members)
             mode = "mirror" if only else self.d["mode"]
-            for delay, e in zip(bl.delays(mode, len(targets), min(self.d["delay"], interval * 2)), targets):
+            for delay, e in zip(bl.delays(mode, len(targets), min(self.d["delay"], t * 2)), targets):
                 if delay <= 0:
-                    self.hass.async_create_task(self._send(e, look, interval))
+                    self._send(e, look, transition)
                 else:
-                    self.hass.loop.call_later(delay, lambda e=e: self.hass.async_create_task(self._send(e, look, interval)))
-            await asyncio.sleep(interval)
+                    self.hass.loop.call_later(delay, lambda e=e: self._send(e, look, transition))
+            await asyncio.sleep(t)
 
     # ---- membership
 
-    async def sync(self) -> None:
-        """Members = added one by one + the bond's pools (minus those taken out by hand)."""
-        wanted = list(dict.fromkeys(self.explicit + [e for e in self.from_pools if e not in self.excluded]))
-        gone = [e for e in self.members if e not in wanted]
-        if gone:
-            await self._remove(gone)
-        new = [e for e in wanted if e not in self.members]
-        if new:
-            await self._add(new)
-
-    async def join(self, entities: list[str]) -> None:
-        """Add entities (as members in their own right)."""
-        for e in entities:
-            if e not in self.explicit:
-                self.explicit.append(e)
-            if e in self.excluded:
-                self.excluded.remove(e)
-        await self.sync()
-
-    async def leave(self, entities: list[str], restore: bool = True) -> None:
-        """Take entities out; one that came from a pool stays out until it is added again."""
-        for e in entities:
-            if e in self.explicit:
-                self.explicit.remove(e)
-            if e in self.from_pools and e not in self.excluded:
-                self.excluded.append(e)
-        await self._remove([e for e in entities if e in self.members], restore)
-
-    async def _add(self, entities: list[str]) -> None:
+    async def add(self, entities: list[str]) -> None:
         for e in entities:
             if e in self.members:
                 continue
             other = self.m.bond_of(e)
             if other is not None and other is not self:
-                await other._remove([e])
-            now = self._current(e)
-            self.snapshots[e] = now
+                await other.remove([e], restore=False)
+            d = self.hub.driver(e)
+            d.stop_effect()
+            now = d.current()
+            self.snapshots.setdefault(e, now)
             first = not self.members
             self.members.append(e)
-            if first and not self.look.get("on"):
-                self.look = dict(now)  # the first light gives the bond its look
+            if first:
+                self.look = self.transform.to_reference(now, e)  # the first gives the bond its look
             self.trace("action", f"{self._friendly(e)} joined" + (" and gave the bond its look" if first else ""), e)
-            if not first:
-                self.stop_tasks()
-                if self.effect and self.look.get("on"):
-                    self._start_effect()
-                else:
-                    await self._send(e, self.look)
+        # Everyone again, through the new calibration: the reference depends on who is in the bond.
+        self.refresh()
         self.m.changed(self)
 
-    async def _remove(self, entities: list[str], restore: bool = True) -> None:
+    async def absorb(self, other: Bond) -> None:
+        """Take in another bond's members (they keep the state they had before their first bond)."""
+        other.stop_tasks()
+        self.m.bonds.pop(other.id, None)
+        for e in other.members:
+            if e not in self.members:
+                self.members.append(e)
+                self.snapshots.setdefault(e, other.snapshots.get(e) or self.hub.driver(e).current())
+        self.trace("action", f"Merged with the bond {other.name}")
+
+    async def remove(self, entities: list[str], restore: bool = True) -> None:
         for e in entities:
             if e not in self.members:
                 continue
             self.members.remove(e)
-            self._expect.pop(e, None)
             self._kept.pop(e, None)
             snap = self.snapshots.pop(e, None)
             if restore and snap is not None:
-                await self._send(e, snap)
+                self.hub.driver(e).send(snap)
             self.trace("action", f"{self._friendly(e)} left" + (", back to how it was" if restore and snap else ""), e)
-        if self._fx:
-            self.stop_tasks()
-            if self.effect and self.look.get("on") and self.members:
-                self._start_effect()
+        if len(self.members) < 2:
+            # One member is not a bond: the last one stays as it is.
+            self.trace("note", "The bond is gone (one member left)")
+            self.snapshots.clear()
+            self.m.dissolve(self)
+            return
+        self.refresh()
         self.m.changed(self)
 
     # ---- changes by hand
@@ -489,23 +461,17 @@ class Bond:
     def member_changed(self, entity_id: str, new_state) -> None:
         if new_state is None or new_state.state in ("unavailable", "unknown"):
             return
-        context = new_state.context
-        if context is not None and context.id in self._ours.get(entity_id, ()):
-            return  # Companion's own command
-        actual = bl.look_of(new_state.state, dict(new_state.attributes), entity_id.split(".")[0])
-        expected = self._expect.get(entity_id)
-        # A change made by a person (app, dashboard, voice) always counts. Other changes right after Companion's
-        # command may be the device reporting back late (Zigbee, MQTT), so they count only once they settle.
-        by_person = context is not None and context.user_id is not None
-        if not by_person:
-            if expected is not None and (time.monotonic() - expected[0] < ECHO_SECONDS or not bl.differs(actual, expected[1])):
-                return
-            if self._fx and expected is not None and time.monotonic() - expected[0] < ECHO_SECONDS * 2:
-                return
+        actual = bl.look_of(new_state.state, dict(new_state.attributes), kind_of(entity_id))
+        driver = self.hub.driver(entity_id)
+        by_person = new_state.context is not None and new_state.context.user_id is not None
+        if driver.is_echo(new_state.context, actual):
+            return
+        if self._fx and not by_person and driver.expect is not None and time.monotonic() - driver.expect[0] < 5:
+            return  # effects keep the device busy: late reports
         kept = self._kept.get(entity_id)
         if kept is not None and not bl.differs(actual, kept):
             return
-        if expected is None and not bl.differs(actual, self.look):
+        if driver.expect is None and not bl.differs(self.transform.to_reference(actual, entity_id), self.look):
             return
         if entity_id in self._pending:
             self._pending.pop(entity_id)()
@@ -516,11 +482,10 @@ class Bond:
         self._pending.pop(entity_id, None)
         if entity_id not in self.members:
             return
-        actual = self._current(entity_id)
-        if not bl.differs(actual, self.look):
+        actual = self.hub.driver(entity_id).current()
+        if not bl.differs(actual, self.transform.to_member(self.look, entity_id)):
             return
-        name = self._friendly(entity_id)
-        self.trace("trigger", f"{name} was changed by hand", entity_id)
+        self.trace("trigger", f"{self._friendly(entity_id)} was changed by hand", entity_id)
         action = self.d["manual"]
         if action == "ask":
             await self._ask(entity_id, actual)
@@ -529,17 +494,30 @@ class Bond:
 
     async def resolve(self, entity_id: str, choice: str, why: str) -> None:
         name = self._friendly(entity_id)
-        actual = self._current(entity_id)
+        actual = self.hub.driver(entity_id).current()
+        if choice == "apply" and why.startswith("setting"):
+            now = time.monotonic()
+            if now < self._apply_paused_until:
+                choice = "keep"
+            else:
+                self._applies.append(now)
+                if len(self._applies) == LOOP_LIMIT and now - self._applies[0] < LOOP_WINDOW:
+                    self._apply_paused_until = now + 60
+                    self._applies.clear()
+                    self.trace("error", f"Changes by hand came {LOOP_LIMIT} times in {LOOP_WINDOW} s: the members seem to be "
+                                        "echoing each other. Not applying changes by hand for a minute.", entity_id)
+                    choice = "keep"
         if choice == "apply":
-            change = {k: v for k, v in actual.items() if k in ("on", "brightness", "hs_color", "color_temp_kelvin", "value", "position")}
+            ref = self.transform.to_reference(actual, entity_id)
+            change = {k: v for k, v in ref.items() if k in ("on", "brightness", "hs_color", "color_temp_kelvin", "value", "position")}
             change["effect"] = actual.get("effect")
             await self.set_look(change, source=entity_id, why=f"Change on {name} applied to the whole bond ({why})")
         elif choice == "leave":
             self.trace("action", f"{name} leaves the bond and keeps its setting ({why})", entity_id)
-            await self.leave([entity_id], restore=False)
+            await self.remove([entity_id], restore=False)
         elif choice == "undo":
             self.trace("action", f"{name} set back to the bond's look ({why})", entity_id)
-            await self._send(entity_id, self.look)
+            self._send(entity_id, self.look)
         else:
             self._kept[entity_id] = actual
             self.trace("note", f"{name} keeps its own setting until the bond changes ({why})", entity_id)
@@ -548,6 +526,7 @@ class Bond:
         token = secrets.token_hex(4).upper()
         self._kept[entity_id] = actual  # left alone while waiting for the answer
         name = self._friendly(entity_id)
+        others = ", ".join(self._friendly(e) for e in self.members if e != entity_id)
         q = {"token": token, "bond": self.id, "entity": entity_id, "name": name, "asked": datetime.datetime.now().astimezone().isoformat(), "notified": []}
         self.m.questions[token] = q
         for svc in self.d["notify"]:
@@ -555,7 +534,7 @@ class Bond:
             try:
                 await self.hass.services.async_call(domain, service, {
                     "title": f"{name} was changed by hand",
-                    "message": f"It is in the bond {self.name}. What should happen? (In {self.d['timeout']} s: {self.d['default']})",
+                    "message": f"It is bonded with {others}. What should happen? (In {self.d['timeout']} s: {self.d['default']})",
                     "data": {"tag": f"companion_{token}", "actions": [
                         {"action": f"COMPANION_{token}_APPLY", "title": "Apply to all"},
                         {"action": f"COMPANION_{token}_LEAVE", "title": "Leave the bond"},
@@ -570,9 +549,12 @@ class Bond:
         self.m.changed(self)
 
     def info(self) -> dict:
+        t = self.transform
+        effect = self.hub.effects.get(self.effect) if self.effect else None
         return {
-            **self.d, "members": list(self.members), "explicit": list(self.explicit), "excluded": list(self.excluded),
-            "from_pools": list(self.from_pools), "look": self.look, "effect": self.effect,
-            "light": self.m.entity_id("light", self.id), "select": self.m.entity_id("select", self.id),
+            "id": self.id, "kind": self.kind, "name": self.name, "settings": self.d, "members": list(self.members),
+            "look": self.look, "effect": effect["name"] if effect else None,
+            "calibrated": {m: t.calibrated(m) for m in self.members} if t.method != "none" and len(t.to_m) > 1 else {},
+            "suggest": [list(p) for p in t.suggestions(self.hub.calibration)],
             "questions": [{k: v for k, v in q.items() if k != "timer"} for q in self.m.questions.values() if q["bond"] == self.id],
         }

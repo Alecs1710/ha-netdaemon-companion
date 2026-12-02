@@ -9,3 +9,5 @@ TestResults/
 appsettings.Development.json
 **/appsettings.Development.json
 .env
+__pycache__/
+*.pyc

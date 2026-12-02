@@ -1,5 +1,5 @@
 """Bonds without Home Assistant: what a light's state is, what command reproduces a look on a light that may
-not support all of it, whether a change was made by hand, and Companion's own effects.
+not support all of it, and whether a change was made by hand.
 
 A *look* is a plain dict: {"on": bool, "brightness": 0-255, "hs_color": [h, s], "color_temp_kelvin": k,
 "effect": name}; missing keys mean "leave as is".
@@ -7,20 +7,17 @@ A *look* is a plain dict: {"on": bool, "brightness": 0-255, "hs_color": [h, s], 
 
 from __future__ import annotations
 
-import math
 import random
 
 MODES = ("mirror", "wave", "random", "independent")
 MANUAL = ("ask", "apply", "keep", "snap", "leave")
 CHOICES = ("apply", "leave", "undo", "keep")
 COLOR_MODES = {"hs", "rgb", "rgbw", "rgbww", "xy"}
-EFFECTS = {"fireplace": "Fireplace", "candle": "Candle", "breathe": "Breathe", "colorloop": "Color loop"}
 # Kinds of entities a bond can hold; each syncs with others like it.
 TOGGLES = ("light", "switch", "input_boolean", "fan", "siren", "humidifier")  # on / off
 VALUES = ("number", "input_number")  # a number
 OPTIONS = ("select", "input_select")  # an option
 DOMAINS = (*TOGGLES, *VALUES, *OPTIONS, "cover")
-MIN_INTERVAL = 0.3  # seconds between two commands to one light (Zigbee lights lag behind faster updates)
 
 
 def look_of(state: str | None, attributes: dict, domain: str | None = None) -> dict:
@@ -163,38 +160,3 @@ def delays(mode: str, count: int, delay: float, rng: random.Random | None = None
     if mode == "random":
         return [rng.uniform(0, delay) for _ in range(count)]
     return [0.0] * count
-
-
-class Effect:
-    """Companion's own effects: an endless series of (look, seconds until the next one)."""
-
-    def __init__(self, name: str, base: dict, seed: int | None = None) -> None:
-        self.name = name
-        self.base = dict(base)
-        self.rng = random.Random(seed)
-        self.t = 0.0
-        self.hue = float((base.get("hs_color") or [0, 0])[0])
-
-    def _scale(self, b: float) -> int:
-        top = self.base.get("brightness") or 255
-        return int(max(1, min(255, b * top / 255)))
-
-    def next(self) -> tuple[dict, float]:
-        r = self.rng
-        if self.name == "fireplace":
-            interval = r.uniform(0.4, 1.1)
-            return {"on": True, "brightness": self._scale(r.uniform(90, 255)), "hs_color": [round(r.uniform(16, 32), 1), round(r.uniform(88, 100), 1)]}, interval
-        if self.name == "candle":
-            interval = r.uniform(MIN_INTERVAL, 0.8)
-            return {"on": True, "brightness": self._scale(r.uniform(140, 215)), "hs_color": [30.0, round(r.uniform(74, 84), 1)]}, interval
-        if self.name == "breathe":
-            self.t += 0.5
-            b = 25 + 230 * (0.5 + 0.5 * math.sin(self.t * 2 * math.pi / 4))
-            look = {"on": True, "brightness": self._scale(b)}
-            for k in ("hs_color", "color_temp_kelvin"):
-                if self.base.get(k):
-                    look[k] = self.base[k]
-            return look, 0.5
-        # colorloop
-        self.hue = (self.hue + 12) % 360
-        return {"on": True, "brightness": self._scale(255), "hs_color": [round(self.hue, 1), 100.0]}, 0.6

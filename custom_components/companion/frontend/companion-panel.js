@@ -3,6 +3,9 @@
 // they did and why. Talks to the integration over Home Assistant's websocket.
 
 const MDI = {
+  bulb: "M12,2A7,7 0 0,0 5,9C5,11.38 6.19,13.47 8,14.74V17A1,1 0 0,0 9,18H15A1,1 0 0,0 16,17V14.74C17.81,13.47 19,11.38 19,9A7,7 0 0,0 12,2M9,21A1,1 0 0,0 10,22H14A1,1 0 0,0 15,21V20H9V21Z",
+  effect: "M7.5,5.6L5,7L6.4,4.5L5,2L7.5,3.4L10,2L8.6,4.5L10,7L7.5,5.6M19.5,15.4L22,14L20.6,16.5L22,19L19.5,17.6L17,19L18.4,16.5L17,14L19.5,15.4M22,2L20.6,4.5L22,7L19.5,5.6L17,7L18.4,4.5L17,2L19.5,3.4L22,2M13.34,12.78L15.78,10.34L13.66,8.22L11.22,10.66L13.34,12.78M14.37,7.29L16.71,9.63C17.1,10 17.1,10.65 16.71,11.04L5.04,22.71C4.65,23.1 4,23.1 3.63,22.71L1.29,20.37C0.9,20 0.9,19.35 1.29,18.96L12.96,7.29C13.35,6.9 14,6.9 14.37,7.29Z",
+  calibrate: "M3,17V19H9V17H3M3,5V7H13V5H3M13,21V19H21V17H13V15H11V21H13M7,9V11H3V13H7V15H9V9H7M21,13V11H11V13H21M15,9H17V7H21V5H17V3H15V9Z",
   robot: "M12,2A2,2 0 0,1 14,4C14,4.74 13.6,5.39 13,5.73V7H14A7,7 0 0,1 21,14H22A1,1 0 0,1 23,15V18A1,1 0 0,1 22,19H21V20A2,2 0 0,1 19,22H5A2,2 0 0,1 3,20V19H2A1,1 0 0,1 1,18V15A1,1 0 0,1 2,14H3A7,7 0 0,1 10,7H11V5.73C10.4,5.39 10,4.74 10,4A2,2 0 0,1 12,2M7.5,13A2.5,2.5 0 0,0 5,15.5A2.5,2.5 0 0,0 7.5,18A2.5,2.5 0 0,0 10,15.5A2.5,2.5 0 0,0 7.5,13M16.5,13A2.5,2.5 0 0,0 14,15.5A2.5,2.5 0 0,0 16.5,18A2.5,2.5 0 0,0 19,15.5A2.5,2.5 0 0,0 16.5,13Z",
   pool: "M3,3H11V11H3V3M13,3H21V11H13V3M3,13H11V21H3V13M18,13H16V16H13V18H16V21H18V18H21V16H18V13Z",
   timeline: "M13.5,8H12V13L16.28,15.54L17,14.33L13.5,12.25V8M13,3A9,9 0 0,0 4,12H1L4.96,16.03L9,12H6A7,7 0 0,1 13,5A7,7 0 0,1 20,12A7,7 0 0,1 13,19C11.07,19 9.32,18.21 8.06,16.94L6.64,18.36C8.27,20 10.5,21 13,21A9,9 0 0,0 22,12A9,9 0 0,0 13,3",
@@ -33,7 +36,7 @@ const MDI = {
   refresh: "M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z",
 };
 const TABS = [
-  ["automations", "Automations", MDI.robot], ["pools", "Pools", MDI.pool], ["bonds", "Bonds", MDI.bond], ["timeline", "Timeline", MDI.timeline],
+  ["automations", "Automations", MDI.robot], ["pools", "Pools", MDI.pool], ["lights", "Lights", MDI.bond], ["timeline", "Timeline", MDI.timeline],
   ["map", "Map", MDI.map], ["status", "Status", MDI.status],
 ];
 const TYPES = {
@@ -49,6 +52,10 @@ const SECTIONS = [
 const TARGET_KEYS = ["entity_id", "device_id", "area_id", "floor_id", "label_id"];
 const BOND_MODES = [["mirror", "Mirror: all at once"], ["wave", "Wave: one after another"], ["random", "Random delay: each at its own moment"], ["independent", "Independent: effects run separately on each"]];
 const BOND_MANUAL = [["ask", "Ask (phone notification and here)"], ["apply", "Apply it to all"], ["keep", "Keep it until the bond changes"], ["snap", "Undo it (back to the bond)"], ["leave", "That light leaves the bond"]];
+const CALIBRATIONS = [["ceiling", "Ceiling: as vivid as the best"], ["average", "Average"], ["floor", "Floor: as the weakest, all match"], ["none", "None: same values to all"]];
+const CAL_HUES = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330];
+const CAL_WHITES = [2700, 4000, 6000];
+const CAL_LEVELS = [64, 128, 255];
 const BOND_CHOICES = [["apply", "Apply to all"], ["leave", "Leave the bond"], ["undo", "Undo"], ["keep", "Keep it"]];
 const BLANK = { triggers: { type: "state", target: {} }, conditions: { type: "state", target: {}, match: "any", states: [] }, actions: { type: "service", target: {} } };
 const REPEATS = [["forever", "Forever, until stopped"], ["while", "While conditions hold"], ["until", "Until conditions hold"], ["count", "A number of times"]];
@@ -128,6 +135,7 @@ ha-card{display:block;margin-bottom:16px}
 button.chip{border:1px solid var(--c-outline);background:transparent;cursor:pointer;font:inherit;font-size:12px;line-height:20px}
 button.chip.on{background:color-mix(in srgb,var(--primary-color) 18%,transparent);color:var(--primary-color);border-color:transparent}
 .chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.cal{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}.cal-side h3{margin:0 0 4px;font-size:14px;font-weight:500;color:var(--secondary-text-color)}
 .chip{display:inline-flex;align-items:center;font-size:12px;font-weight:500;line-height:20px;padding:0 8px;border-radius:10px;background:var(--c-tint);color:var(--secondary-text-color);white-space:nowrap}
 .chip.ok{background:color-mix(in srgb,var(--success-color,#43a047) 15%,transparent);color:var(--success-color,#43a047)}
 .chip.warn{background:color-mix(in srgb,var(--warning-color,#ffa600) 18%,transparent);color:var(--warning-color,#ffa600)}
@@ -198,7 +206,7 @@ class CompanionPanel extends HTMLElement {
   set route(r) {
     this._route = r;
     const tab = this._tabFromRoute();
-    if (this._ready && tab !== this._tab) { this._tab = tab; this._editing = null; this._render(); }
+    if (this._ready && tab !== this._tab) { this._tab = tab; this._leaveCalibration(); this._editing = null; this._render(); }
   }
   set panel(p) { this._panel = p; }
 
@@ -291,7 +299,8 @@ class CompanionPanel extends HTMLElement {
       ...(ed.originalId ? [icon(MDI.export, "Export", () => this._export("automation", ed.originalId)), icon(MDI.copy, "Duplicate", () => this._duplicate()), icon(MDI.delete, "Delete", () => this._delete("automation", ed.originalId, ed.item.name))] : [])];
     const hist = ed?.originalId && ["automation", "pool", "shape"].includes(ed.kind) ? [icon(MDI.history, "Earlier versions", () => this._historyDialog(ed.kind, ed.originalId))] : [];
     if (ed?.kind === "shape") return ed.originalId ? [...hist, icon(MDI.export, "Export", () => this._export("shape", ed.originalId)), icon(MDI.delete, "Delete", () => this._delete("shape", ed.originalId, ed.item.name))] : [];
-    if (ed?.kind === "bond") return ed.originalId ? [icon(MDI.delete, "Delete", () => this._delete("bond", ed.originalId, ed.item.name))] : [];
+    if (ed?.kind === "bond") return [icon(MDI.delete, "Unbond all", () => this._delete("bond", ed.originalId, "this bond"))];
+    if (ed?.kind === "effect") return ed.originalId ? [icon(MDI.delete, "Delete", () => this._delete("effect", ed.originalId, ed.item.name))] : [];
     if (ed?.kind === "pool") return ed.originalId ? [...hist, icon(MDI.export, "Export", () => this._export("pool", ed.originalId)), icon(MDI.delete, "Delete", () => this._delete("pool", ed.originalId, ed.item.name))] : [];
     if (this._tab === "automations" || this._tab === "pools") return [icon(MDI.import, "Import", () => this._importDialog())];
     if (this._tab === "timeline" || this._tab === "status") return [icon(MDI.refresh, "Refresh", () => this._renderBody())];
@@ -300,10 +309,11 @@ class CompanionPanel extends HTMLElement {
 
   _fab() {
     const fab = (label, path, onclick) => el("button", { slot: "fab", class: "fab", onclick }, el("ha-svg-icon", { ".path": path }), label);
+    if (this._editing && ["bond", "calibrate"].includes(this._editing.kind)) return null;  // these change right away
     if (this._editing) return fab("Save", MDI.save, () => this._save());
     if (this._tab === "automations") return fab("New automation", MDI.plus, () => this._newAutomation());
     if (this._tab === "pools") return fab("New pool", MDI.plus, () => this._newPool());
-    if (this._tab === "bonds") return fab("New bond", MDI.plus, () => this._newBond());
+    if (this._tab === "lights") return fab("Bond", MDI.plus, () => this._newBondDialog());
     return null;
   }
 
@@ -318,9 +328,11 @@ class CompanionPanel extends HTMLElement {
       else if (this._editing?.kind === "pool") this._poolEditor(view);
       else if (this._editing?.kind === "bond") await this._bondEditor(view);
       else if (this._editing?.kind === "shape") this._shapeEditor(view);
+      else if (this._editing?.kind === "effect") this._effectEditor(view);
+      else if (this._editing?.kind === "calibrate") this._calibrationEditor(view);
       else if (this._tab === "automations") await this._automationList(view);
       else if (this._tab === "pools") await this._poolList(view);
-      else if (this._tab === "bonds") await this._bondList(view);
+      else if (this._tab === "lights") await this._lightsPage(view);
       else if (this._tab === "timeline") await this._timeline(view);
       else if (this._tab === "map") await this._map(view);
       else if (this._tab === "status") await this._status(view);
@@ -354,8 +366,8 @@ class CompanionPanel extends HTMLElement {
       out.push(this._alert("info", `${n} saved change${n === 1 ? " is" : "s are"} not running yet: ${this._pending.slice(0, 3).map((c) => `${c.what} (${c.change})`).join(", ")}${n > 3 ? ` and ${n - 3} more` : ""}.`,
         ["Review and apply…", () => this._applyDialog()]));
     }
-    if (this._tab !== "bonds" && this._editing?.kind !== "bond") {
-      try { out.push(...this._questionAlerts(await this.ws({ type: "companion/bonds" }))); } catch { /* no bonds */ }
+    if (this._tab !== "lights" && this._editing?.kind !== "bond") {
+      try { out.push(...this._questionAlerts((await this.ws({ type: "companion/lights" })).bonds)); } catch { /* no bonds */ }
     }
     if (log?.compile_error && !restarting) out.push(el("ha-alert", { "alert-type": "error", title: "NetDaemon could not compile your automations, so none of them run" }, "Usually a C# block has a mistake:", el("pre", { class: "code", text: log.compile_error })));
     box.replaceChildren(...out);
@@ -640,11 +652,11 @@ class CompanionPanel extends HTMLElement {
     this._render();
   }
   async _open(kind, id) {
-    if (kind === "bond") {
-      const b = (await this.ws({ type: "companion/bonds" })).find((x) => x.id === id);
-      if (!b) { this._toast("Not found."); return; }
-      const { members, explicit, excluded, from_pools, look, effect, light, select, questions, ...item } = b;
-      this._editing = { kind, originalId: id, problems: [], item, members: [...(explicit || members)] };
+    if (kind === "bond" || kind === "effect") {
+      const info = await this.ws({ type: "companion/lights" });
+      const found = (kind === "bond" ? info.bonds : info.effects).find((x) => x.id === id);
+      if (!found) { this._toast("Not found."); return; }
+      this._editing = { kind, originalId: id, problems: [], item: kind === "effect" ? JSON.parse(JSON.stringify(found)) : { name: found.name } };
       this._render();
       return;
     }
@@ -799,14 +811,14 @@ class CompanionPanel extends HTMLElement {
 
   async _save() {
     const ed = this._editing;
-    if (ed.kind === "bond") {
-      const r = await this.ws({ type: "companion/bonds/save", bond: ed.item, members: ed.members, original_id: ed.originalId });
+    if (ed.kind === "effect") {
+      const r = await this.ws({ type: "companion/effects/save", effect: ed.item, original_id: ed.originalId });
       if (!r.ok) { ed.problems = r.problems; this._renderBody(); return; }
       const wasNew = !ed.originalId;
-      ed.originalId = r.bond.id; ed.problems = [];
+      ed.originalId = r.effect.id; ed.item = r.effect; ed.problems = [];
       if (wasNew) { this._toolbarEl?.replaceChildren(...this._toolbarIcons()); this._renderBody(); }
-      if (ed.titleEl) ed.titleEl.textContent = r.bond.name;
-      this._toast(`Saved “${r.bond.name}”. Bonds work right away: nothing to apply.`);
+      if (ed.titleEl) ed.titleEl.textContent = r.effect.name;
+      this._toast(`Saved “${r.effect.name}”. Effects work right away: nothing to apply.`);
       return;
     }
     const r = await this.ws({ type: "companion/save", kind: ed.kind, item: ed.item, original_id: ed.originalId });
@@ -823,7 +835,8 @@ class CompanionPanel extends HTMLElement {
     this._toast(`Saved “${r.item.name}”.${n ? " Apply the pending changes to run it." : " NetDaemon already runs it like this."}`);
     this._refreshBanners();
   }
-  _close() { this._editing = null; this._render(); }
+  _close() { this._leaveCalibration(); this._editing = null; this._render(); }
+  _leaveCalibration() { if (this._editing?.kind === "calibrate") this.ws({ type: "companion/calibration/done" }).catch(() => {}); }
 
   async _historyDialog(kind, id) {
     const versions = await this.ws({ type: "companion/versions", kind, item_id: id });
@@ -845,15 +858,18 @@ class CompanionPanel extends HTMLElement {
   }
 
   _delete(kind, id, name) {
-    this._modal(`Delete ${kind}?`, el("p", { text: kind === "bond" ? `“${name}” will be deleted. Its lights go back to how they were before they joined.` : `“${name}” will be deleted. Export it first if you may want it back.` }),
+    this._modal(kind === "bond" ? "Unbond all?" : `Delete ${kind}?`, el("p", { text: kind === "bond" ? "Every member leaves and goes back to how it was before it joined." : kind === "effect" ? `“${name}” will be deleted. Lights playing it stop.` : `“${name}” will be deleted. Export it first if you may want it back.` }),
       el("div", { class: "buttons" },
         el("ha-button", { appearance: "plain", onclick: () => this._closeModal() }, "Cancel"),
         el("ha-button", { variant: "danger", onclick: async () => {
-          const r = kind === "bond" ? await this.ws({ type: "companion/bonds/delete", bond_id: id }) : await this.ws({ type: "companion/delete", kind, item_id: id });
+          let r;
+          if (kind === "bond") r = await this.ws({ type: "companion/bonds/leave", entity_ids: (await this.ws({ type: "companion/lights" })).bonds.find((x) => x.id === id)?.members || [] });
+          else if (kind === "effect") r = await this.ws({ type: "companion/effects/delete", effect_id: id });
+          else r = await this.ws({ type: "companion/delete", kind, item_id: id });
           this._closeModal();
           if (!r.ok) { this._toast((r.problems || []).join(" ")); return; }
           if (kind === "pool" || kind === "shape") await this._loadPools();
-          this._toast(`Deleted “${name}”.${r.pending?.length ? " Apply the pending changes to stop it in NetDaemon." : ""}`);
+          this._toast(kind === "bond" ? "Unbonded." : `Deleted “${name}”.${r.pending?.length ? " Apply the pending changes to stop it in NetDaemon." : ""}`);
           this._editing = null; this._render();
         } }, "Delete")));
   }
@@ -1070,107 +1086,258 @@ class CompanionPanel extends HTMLElement {
       el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "In this pool right now" })), result));
   }
 
-  // ---------------------------------------------------------------- bonds
+  // ---------------------------------------------------------------- lights: bonds, effects, calibration
   _bondsUpdated() {
     clearTimeout(this._bondTimer);
     this._bondTimer = setTimeout(() => {
       if (this._modalEl) return;
-      if (!this._editing && this._tab === "bonds") this._renderBody();
-      else if (this._editing?.kind !== "bond") this._refreshBanners();
+      if (!this._editing && this._tab === "lights") this._renderBody();
       else if (this._editing?.kind === "bond") this._drawBondLive?.();
+      else if (!this._editing || this._editing.kind !== "calibrate") this._refreshBanners();
     }, 300);
   }
 
   _questionAlerts(bonds) {
     return bonds.flatMap((b) => (b.questions || []).map((q) => el("ha-alert", { "alert-type": "warning", title: `${q.name} was changed by hand` },
-      `It is in the bond ${b.name}. What should happen?`,
+      `It is bonded with ${b.members.filter((m) => m !== q.entity).map((m) => this._name(m)).join(", ")}. What should happen?`,
       el("div", { class: "alert-action chips" }, BOND_CHOICES.map(([choice, label]) => el("ha-button", { size: "small", appearance: choice === "apply" ? "filled" : "plain",
         onclick: async () => { await this.ws({ type: "companion/bonds/answer", token: q.token, choice }); this._toast(`${q.name}: ${label.toLowerCase()}.`); } }, label))))));
   }
 
   _bondLookText(b) {
     if (!b.look?.on) return "off";
-    const fx = b.effect ? { fireplace: "Fireplace", candle: "Candle", breathe: "Breathe", colorloop: "Color loop" }[b.effect] : b.look.effect;
+    const fx = b.effect || b.look.effect;
     const pct = b.look.brightness != null ? ` ${Math.round(b.look.brightness / 2.55)}%` : "";
     return `on${pct}${fx ? ` · ${fx}` : ""}`;
   }
+  _companionOf(info, entityId) { return info.lights.find((l) => l.entity_id === entityId)?.companion || entityId; }
 
-  async _bondList(view) {
-    const bonds = await this.ws({ type: "companion/bonds" });
-    const items = bonds.map((b) => {
-      const sw = b.light ? el("ha-switch", { ".checked": !!b.look?.on, title: "Turn the bond on or off" }) : null;
-      sw?.addEventListener("change", (e) => this._hass.callService("light", e.target.checked ? "turn_on" : "turn_off", { entity_id: b.light }));
-      return this._item({ icon: MDI.bond, head: b.name, end: sw, onclick: () => this._open("bond", b.id),
-        sub: `${b.members.length} member${b.members.length === 1 ? "" : "s"} · ${BOND_MODES.find(([m]) => m === b.mode)?.[1].split(":")[0]} · ${this._bondLookText(b)}` });
-    });
-    view.replaceChildren(...this._questionAlerts(bonds), el("ha-card", {},
-      el("div", { class: "card-header" }, el("h2", { text: "Bonds" })),
-      el("p", { class: "intro", text: "A bond is a live group of lights (or switches) that change together: change one, or the bond's own light, and the others follow, all at once, as a wave, or at random moments. Lights join and leave on the go; leaving puts a light back the way it was. Effects like Fireplace run across the bond. Bonds work right away, without NetDaemon." }),
-      items.length ? el("div", { class: "list" }, items) : el("div", { class: "empty", text: "No bonds yet. Create one with “New bond”." })));
+  async _lightsPage(view) {
+    const info = await this.ws({ type: "companion/lights" });
+    this._lightsInfo = info;
+    const bonds = info.bonds.map((b) => this._item({ icon: MDI.bond, head: b.name, onclick: () => this._open("bond", b.id),
+      sub: `${b.members.length} ${b.kind === "light" ? "lights" : `${b.kind} entities`} · ${BOND_MODES.find(([m]) => m === b.settings.mode)?.[1].split(":")[0]}${b.kind === "light" ? ` · calibration ${b.settings.calibration}` : ""} · ${this._bondLookText(b)}` }));
+    const effects = info.effects.map((e) => this._item({ icon: MDI.effect, head: e.name, onclick: () => this._open("effect", e.id),
+      sub: `${e.frames.length} frame${e.frames.length === 1 ? "" : "s"} · ${e.order === "sequence" ? "in order" : "at random"} · speed ${e.speed}×${e.smooth ? " · smooth" : ""}` }));
+    const pairs = info.pairs.map((p) => this._item({ icon: MDI.calibrate, head: `${this._name(p.a)} ↔ ${this._name(p.b)}`, onclick: () => this._openCalibration(p.a, p.b),
+      sub: [p.color && `${p.color} colour point${p.color === 1 ? "" : "s"}`, p.white && `${p.white} white`, p.bright && `${p.bright} brightness`].filter(Boolean).join(" · ") || "no points" }));
+    const settings = this._form([
+      { name: "pace", label: "Pace (seconds)", helper: "Companion sends at most one command per light this often; newer ones replace waiting ones. Raise it if lights lag or the network floods.", selector: { number: { mode: "slider", min: 0.1, max: 3, step: 0.1 } } },
+      { name: "hide_originals", label: "Hide the original lights", helper: "Every light has a Companion light next to it (same device, with effects and bonds). Hide the originals so dashboards and voice use those.", selector: { boolean: {} } },
+    ], { ...info.settings }, async (v) => { settings.data = v; await this.ws({ type: "companion/lights/settings", settings: v }); });
+    const card = (title, intro, items, empty, button) => el("ha-card", {},
+      el("div", { class: "card-header" }, el("h2", { text: title }), button || null),
+      el("p", { class: "intro", text: intro }),
+      items.length ? el("div", { class: "list" }, items) : el("div", { class: "empty", text: empty }));
+    const btn = (label, onclick) => el("ha-button", { appearance: "plain", onclick }, el("ha-svg-icon", { slot: "start", ".path": MDI.plus }), label);
+    view.replaceChildren(...this._questionAlerts(info.bonds),
+      card("Bonds", "Bonded entities change together: change one and the others follow, all at once, as a wave or at random moments. Bonds have no names: bond a light with another (here or with the Companion bond feature on any light card) and they are bonded; bond it with a bonded light and it joins; one left alone is no longer bonded. Leaving puts a light back the way it was.", bonds, "Nothing is bonded.", btn("Bond", () => this._newBondDialog())),
+      card("Effects", "Effects are files you can edit: frames of colour, white or brightness with times, played in order or at random, at any speed. Choose one on any Companion light (or a bonded one: the whole bond plays it).", effects, "No effects.", btn("New effect", () => this._newEffect())),
+      card("Calibration", "Bulbs show the same values differently. Match two lights by eye and Companion learns how to make them look alike; a bond uses it for its members, and lights calibrated through another one are matched too.", pairs, "No lights calibrated yet.", btn("Calibrate two lights", () => this._openCalibration())),
+      el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Settings" })), el("div", { class: "card-content" }, settings)));
   }
 
-  _newBond() {
-    this._editing = { kind: "bond", originalId: null, problems: [], members: [], item: { name: "", id: "", pools: [], mode: "mirror", delay: 0.5, manual: "ask", notify: [], timeout: 120, default: "apply" } };
-    this._render();
+  _newBondDialog() {
+    let picked = [];
+    const form = this._form([{ name: "entities", label: "Bond these", helper: "Two or more of one kind (lights with lights). Ones already bonded bring their bond along.", selector: { entity: { multiple: true, domain: ["light", "switch", "input_boolean", "fan", "siren", "humidifier", "number", "input_number", "select", "input_select", "cover"] } } }],
+      { entities: [] }, (v) => { picked = v.entities || []; });
+    this._modal("Bond", form, el("div", { class: "buttons" },
+      el("ha-button", { appearance: "plain", onclick: () => this._closeModal() }, "Cancel"),
+      el("ha-button", { onclick: async () => {
+        const r = await this.ws({ type: "companion/bonds/create", entity_ids: picked });
+        if (!r.ok) { this._toast(r.problems.join(" ")); return; }
+        this._closeModal(); this._open("bond", r.bond.id);
+      } }, "Bond")));
   }
 
   async _bondEditor(view) {
-    const ed = this._editing, b = ed.item;
+    const ed = this._editing;
+    const info = await this.ws({ type: "companion/lights" });
+    const b = info.bonds.find((x) => x.id === ed.originalId);
+    if (!b) { this._editing = null; this._render(); return; }
+    const s = { ...b.settings };
+    const save = async (change) => { try { await this.ws({ type: "companion/bonds/settings", bond_id: b.id, settings: change }); } catch (e) { this._toast(e.message); } };
     const notifyOptions = Object.keys(this._hass.services?.notify || {}).filter((n) => n !== "send_message" && n !== "persistent_notification").sort().map((n) => ({ value: `notify.${n}`, label: n.replace(/^mobile_app_/, "Phone: ").replace(/_/g, " ") }));
-    const details = this._form([
-      { name: "name", label: "Name", required: true, selector: { text: {} } },
-      { name: "id", label: "Id", helper: "Use it in actions: companion.bond_join with bond_id.", selector: { text: {} } },
-    ], { name: b.name, id: b.id }, (v) => {
-      if (!ed.originalId && v.name !== b.name && (!b.id || b.id === slug(b.name))) v = { ...v, id: slug(v.name) };
-      b.name = v.name; b.id = v.id; details.data = v;
-    });
-    const fromPools = ed.originalId ? ((await this.ws({ type: "companion/bonds" })).find((x) => x.id === ed.originalId)?.from_pools || []) : [];
-    const members = this._form([
-      { name: "members", label: "Members", helper: "Like with like: lights and switches on/off (lights also brightness, colour and effects), numbers their value, selects their option, covers their position. Saving adds and removes them right away; the first one gives the bond its look, and one that leaves goes back to how it was.", selector: { entity: { multiple: true, domain: ["light", "switch", "input_boolean", "fan", "siren", "humidifier", "number", "input_number", "select", "input_select", "cover"] } } },
-      { name: "pools", label: "And everything of those kinds in these pools", helper: fromPools.length ? `Right now from pools: ${fromPools.map((e) => this._name(e)).join(", ")}. They follow the pools live.` : "Members come and go with the pool, live.", selector: { select: { multiple: true, mode: "dropdown", options: this._poolOptions() } } },
-    ], { members: ed.members, pools: b.pools || [] }, (v) => { ed.members = v.members || []; b.pools = v.pools || []; members.data = v; });
     const follow = this._form([
       { name: "mode", label: "How they follow a change", required: true, selector: { select: { mode: "dropdown", options: BOND_MODES.map(([value, label]) => ({ value, label })) } } },
-      { name: "delay", label: "Delay (seconds)", helper: "Wave: between one light and the next. Random: the longest a light waits.", selector: { number: { mode: "box", min: 0, max: 30, step: 0.1 } } },
-    ], { mode: b.mode, delay: b.delay }, (v) => { b.mode = v.mode; b.delay = v.delay; follow.data = v; });
+      { name: "delay", label: "Delay (seconds)", helper: "Wave: between one member and the next. Random: the longest a member waits.", selector: { number: { mode: "box", min: 0, max: 30, step: 0.1 } } },
+      ...(b.kind === "light" ? [{ name: "calibration", label: "Calibration", required: true, helper: "The bond's colours and brightness, from its members only. Ceiling: as vivid and bright as the best member can be (weaker ones do their most). Floor: as the weakest (better ones are held back, so all match). Average: in between. None: the same values to all.", selector: { select: { mode: "dropdown", options: CALIBRATIONS.map(([value, label]) => ({ value, label })) } } }] : []),
+    ], { mode: s.mode, delay: s.delay, calibration: s.calibration }, (v) => { follow.data = v; save({ mode: v.mode, delay: v.delay, ...(v.calibration ? { calibration: v.calibration } : {}) }); });
     const manual = this._form([
       { name: "manual", label: "When one of them is changed by hand", required: true, selector: { select: { mode: "dropdown", options: BOND_MANUAL.map(([value, label]) => ({ value, label })) } } },
-      ...(b.manual === "ask" ? [
+      ...(s.manual === "ask" ? [
         { name: "notify", label: "Ask on these phones", helper: notifyOptions.length ? "The notification has buttons: Apply to all, Leave the bond, Undo." : "No notify actions found; Companion asks here only.", selector: { select: { multiple: true, mode: "dropdown", options: notifyOptions } } },
         { type: "grid", name: "", schema: [
           { name: "timeout", label: "Answer within (seconds)", selector: { number: { mode: "box", min: 10, max: 3600 } } },
           { name: "default", label: "Otherwise", required: true, selector: { select: { mode: "dropdown", options: BOND_CHOICES.map(([value, label]) => ({ value, label })) } } }] }] : []),
-    ], { manual: b.manual, notify: b.notify, timeout: b.timeout, default: b.default }, (v) => {
-      const redo = v.manual !== b.manual;
-      Object.assign(b, { manual: v.manual, notify: v.notify || [], timeout: v.timeout, default: v.default });
-      if (redo) this._renderBody(); else manual.data = v;
+    ], { manual: s.manual, notify: s.notify, timeout: s.timeout, default: s.default }, async (v) => {
+      manual.data = v;
+      await save({ manual: v.manual, notify: v.notify || [], timeout: v.timeout, default: v.default });
+      if (v.manual !== s.manual) this._renderBody();
     });
+    const add = this._form([{ name: "add", label: "Add to the bond", selector: { entity: { domain: [b.kind], exclude_entities: b.members } } }], {}, async (v) => {
+      if (!v.add) return;
+      const r = await this.ws({ type: "companion/bonds/create", entity_ids: [b.members[0], v.add] });
+      if (!r.ok) this._toast(r.problems.join(" ")); else this._renderBody();
+    });
+    const members = b.members.map((m) => this._item({ icon: MDI.bulb, head: this._name(m), onclick: () => this._moreInfo(this._companionOf(info, m)),
+      sub: b.kind !== "light" || b.settings.calibration === "none" ? m : b.calibrated[m] ? "calibrated" : "not calibrated with the others",
+      end: el("ha-button", { appearance: "plain", size: "small", onclick: async () => { await this.ws({ type: "companion/bonds/leave", entity_ids: [m] }); this._renderBody(); } }, "Leave") }));
+    const hints = (b.suggest || []).map(([x, y]) => el("ha-alert", { "alert-type": "info" }, `${this._name(x)} and ${this._name(y)} are only matched through other lights. Calibrate them directly for more precision.`,
+      el("ha-button", { slot: "action", size: "small", appearance: "plain", onclick: () => this._openCalibration(x, y) }, "Calibrate")));
     const live = el("div");
     this._drawBondLive = async () => {
-      if (!ed.originalId) { live.replaceChildren(); return; }
-      const info = (await this.ws({ type: "companion/bonds" })).find((x) => x.id === ed.originalId);
-      if (!info) return;
-      const effects = ["None", "Fireplace", "Candle", "Breathe", "Color loop", ...(info.light ? (this._hass.states[info.light]?.attributes?.effect_list || []).filter((x) => !["None", "Fireplace", "Candle", "Breathe", "Color loop"].includes(x)) : [])];
-      const current = this._hass.states[info.light]?.attributes?.effect || "None";
-      live.replaceChildren(...this._questionAlerts([info]), el("ha-card", {},
+      const now = (await this.ws({ type: "companion/lights" })).bonds.find((x) => x.id === b.id);
+      if (!now) { this._editing = null; this._render(); return; }
+      const first = this._companionOf(info, now.members[0]);
+      const effects = now.kind === "light" ? ["None", ...info.effects.map((e) => e.name)] : [];
+      const current = now.effect || "None";
+      live.replaceChildren(...this._questionAlerts([now]), el("ha-card", {},
         el("div", { class: "card-header" }, el("h2", { text: "Right now" })),
-        el("p", { class: "intro", text: `${info.members.length} member${info.members.length === 1 ? "" : "s"} · ${this._bondLookText(info)}${info.light ? ` · its light is ${info.light}` : ""}` }),
+        el("p", { class: "intro", text: `${now.members.length} members · ${this._bondLookText(now)}` }),
         el("div", { class: "card-content" },
-          el("div", { class: "chips" }, effects.map((fx) => el("button", { class: `chip${fx === current ? " on" : ""}`, onclick: () => this._hass.callService("light", "turn_on", { entity_id: info.light, effect: fx }) }, fx))),
+          effects.length ? el("div", { class: "chips" }, effects.map((fx) => el("button", { class: `chip${fx === current ? " on" : ""}`, onclick: () => this._hass.callService("light", "turn_on", { entity_id: first, effect: fx }) }, fx))) : null,
           el("div", { class: "actions", style: "padding:12px 0 0;border:none" },
-            el("ha-button", { onclick: () => this._hass.callService("light", info.look?.on ? "turn_off" : "turn_on", { entity_id: info.light }) }, info.look?.on ? "Turn off" : "Turn on"),
-            el("ha-button", { appearance: "plain", onclick: () => this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: info.light }, bubbles: true, composed: true })) }, "Brightness and colour…")))));
+            el("ha-button", { onclick: () => this._hass.callService("homeassistant", now.look?.on ? "turn_off" : "turn_on", { entity_id: first }) }, now.look?.on ? "Turn off" : "Turn on"),
+            el("ha-button", { appearance: "plain", onclick: () => this._moreInfo(first) }, "Brightness and colour…")))));
     };
     await this._drawBondLive();
-    view.replaceChildren(
-      ...ed.problems.map((x) => this._alert("error", x)),
-      live,
-      el("ha-card", {}, el("div", { class: "card-header" }, ed.titleEl = el("h2", { text: ed.originalId ? b.name || "Bond" : "New bond" })), el("div", { class: "card-content" }, details)),
-      el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Members" })), el("div", { class: "card-content" }, members)),
+    ed.titleEl && (ed.titleEl.textContent = b.name);
+    view.replaceChildren(live, ...hints,
+      el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Members" })),
+        el("p", { class: "intro", text: "Changing any of them (or its Companion light) changes the bond. One that leaves goes back to how it was; with one member left the bond is gone." }),
+        el("div", { class: "list" }, members), el("div", { class: "card-content" }, add)),
       el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Following" })), el("div", { class: "card-content" }, follow)),
       el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Changes by hand" })),
         el("p", { class: "intro", text: "Companion tells its own changes apart from changes made with a switch, an app, voice or another automation." }),
         el("div", { class: "card-content" }, manual)));
+  }
+  _moreInfo(entityId) { this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true })); }
+
+  // ---- effects
+  _newEffect() {
+    this._editing = { kind: "effect", originalId: null, problems: [], item: { name: "", id: "", speed: 1, order: "random", smooth: true, frames: [{ hue: [0, 40], saturation: 100, brightness: [40, 100], time: [0.5, 1.5] }] } };
+    this._render();
+  }
+
+  _effectEditor(view) {
+    const ed = this._editing, e = ed.item;
+    const details = this._form([
+      { name: "name", label: "Name", required: true, selector: { text: {} } },
+      { name: "id", label: "Id", selector: { text: {} } },
+      { type: "grid", name: "", schema: [
+        { name: "speed", label: "Speed", helper: "2 = twice as fast, 0.5 = half.", selector: { number: { mode: "box", min: 0.1, max: 10, step: 0.1 } } },
+        { name: "order", label: "Frames play", required: true, selector: { select: { mode: "dropdown", options: [{ value: "random", label: "At random" }, { value: "sequence", label: "In order" }] } } }] },
+      { name: "smooth", label: "Fade between frames", selector: { boolean: {} } },
+    ], { name: e.name, id: e.id, speed: e.speed, order: e.order, smooth: e.smooth }, (v) => {
+      if (!ed.originalId && v.name !== e.name && (!e.id || e.id === slug(e.name))) v = { ...v, id: slug(v.name) };
+      Object.assign(e, v); details.data = v;
+    });
+    const frames = this._form([{ name: "frames", label: "Frames", selector: { object: {} } }], { frames: e.frames }, (v) => { e.frames = Array.isArray(v.frames) ? v.frames : []; });
+    let tryOn = this._tryLight || "";
+    const tryForm = this._form([{ name: "light", label: "Light (or a bonded one: its whole bond)", selector: { entity: { domain: ["light"] } } }], { light: tryOn }, (v) => { tryOn = this._tryLight = v.light || ""; });
+    const run = async (id) => { if (!tryOn) { this._toast("Pick a light first."); return; } await this.ws({ type: "companion/effects/try", entity_id: tryOn, effect_id: id }); };
+    view.replaceChildren(
+      ...ed.problems.map((x) => this._alert("error", x)),
+      el("ha-card", {}, el("div", { class: "card-header" }, ed.titleEl = el("h2", { text: ed.originalId ? e.name || "Effect" : "New effect" })), el("div", { class: "card-content" }, details)),
+      el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Frames" })),
+        el("p", { class: "intro", text: "Each frame: hue (0–360) or hue_step (added to the last hue, for loops), saturation (0–100), or kelvin for white; brightness in % of the light's brightness; time in seconds. Each can be a number or [min, max] for a random value. Leave out hue and kelvin to keep the light's own colour. Lights get at most one command per pace (Settings), so very short frames are stretched." }),
+        el("div", { class: "card-content" }, frames)),
+      el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Try it" })),
+        el("p", { class: "intro", text: "Save first: this plays the saved version." }),
+        el("div", { class: "card-content" }, tryForm,
+          el("div", { class: "actions", style: "padding:12px 0 0;border:none" },
+            el("ha-button", { onclick: () => ed.originalId ? run(ed.originalId) : this._toast("Save the effect first.") }, "Play"),
+            el("ha-button", { appearance: "plain", onclick: () => run(null) }, "Stop")))));
+  }
+
+  // ---- calibration
+  async _openCalibration(a = "", b = "") {
+    this._editing = { kind: "calibrate", originalId: null, problems: [], item: {}, a, b, step: "color", i: 0, pair: { color: [], bright: [], white: [] }, A: null, B: null };
+    if (a && b) this._editing.pair = (await this.ws({ type: "companion/calibration/pair", a, b })).pair || this._editing.pair;
+    this._render();
+  }
+
+  _calibrationTargets() {
+    const ed = this._editing, p = ed.pair;
+    if (ed.step === "color" || ed.step === "curve") {
+      const full = ed.step === "color";
+      const h = CAL_HUES[ed.i % CAL_HUES.length];
+      const s = full ? 100 : 50;
+      const hit = (p.color || []).find((c) => Math.round(c.a[0]) === h && (full ? Math.max(c.a[1], c.b[1]) >= 95 : Math.max(c.a[1], c.b[1]) < 95));
+      return { label: `Hue ${h}°`, A: hit ? { hs: [...hit.a] } : { hs: [h, s] }, B: hit ? { hs: [...hit.b] } : { hs: [h, s] }, saved: !!hit, count: CAL_HUES.length };
+    }
+    if (ed.step === "white") {
+      const k = CAL_WHITES[ed.i % CAL_WHITES.length];
+      const hit = (p.white || []).find((x) => Math.round(x.a) === k);
+      return { label: `${k} K`, A: { k: hit ? hit.a : k }, B: { k: hit ? hit.b : k }, saved: !!hit, count: CAL_WHITES.length };
+    }
+    const lv = CAL_LEVELS[ed.i % CAL_LEVELS.length];
+    const hit = (p.bright || []).find((x) => Math.round(x.a) === lv);
+    return { label: `${Math.round(lv / 2.55)} %`, A: { bri: hit ? hit.a : lv }, B: { bri: hit ? hit.b : lv }, saved: !!hit, count: CAL_LEVELS.length };
+  }
+
+  _calibrationEditor(view) {
+    const ed = this._editing;
+    const pick = this._form([{ type: "grid", name: "", schema: [
+      { name: "a", label: "Light A", selector: { entity: { domain: ["light"] } } },
+      { name: "b", label: "Light B", selector: { entity: { domain: ["light"] } } }] }],
+    { a: ed.a, b: ed.b }, async (v) => {
+      ed.a = v.a || ""; ed.b = v.b || ""; pick.data = v;
+      if (ed.a && ed.b && ed.a !== ed.b) { ed.pair = (await this.ws({ type: "companion/calibration/pair", a: ed.a, b: ed.b })).pair || { color: [], bright: [], white: [] }; ed.A = ed.B = null; this._renderBody(); }
+    });
+    const head = el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Calibrate two lights" })),
+      el("p", { class: "intro", text: "Pick two lights you can see at once. While here, their bonds and effects leave them alone." }), el("div", { class: "card-content" }, pick));
+    if (!ed.a || !ed.b || ed.a === ed.b) { view.replaceChildren(head); return; }
+    const t = this._calibrationTargets();
+    ed.A = ed.A || t.A; ed.B = ed.B || t.B;
+    const look = (x) => x.hs ? { hs_color: x.hs, brightness: 200 } : x.k ? { color_temp_kelvin: x.k, brightness: 200 } : { brightness: x.bri, color_temp_kelvin: 4000 };
+    const show = (which) => this.ws({ type: "companion/calibration/show", entity_id: which === "A" ? ed.a : ed.b, look: look(ed[which]) });
+    const sliders = (which) => {
+      const x = ed[which];
+      const schema = x.hs ? [
+        { name: "h", label: "Hue", selector: { number: { mode: "slider", min: 0, max: 359, step: 1 } } },
+        { name: "s", label: "Saturation", selector: { number: { mode: "slider", min: 1, max: 100, step: 1 } } }]
+        : x.k ? [{ name: "k", label: "White (kelvin)", selector: { number: { mode: "slider", min: 1800, max: 6800, step: 50 } } }]
+        : [{ name: "bri", label: "Brightness", selector: { number: { mode: "slider", min: 1, max: 255, step: 1 } } }];
+      const data = x.hs ? { h: x.hs[0], s: x.hs[1] } : x.k ? { k: x.k } : { bri: x.bri };
+      const f = this._form(schema, data, (v) => { f.data = v; ed[which] = x.hs ? { hs: [v.h, v.s] } : x.k ? { k: v.k } : { bri: v.bri }; show(which); });
+      return el("div", { class: "cal-side" }, el("h3", { text: `${which}: ${this._name(which === "A" ? ed.a : ed.b)}` }), f);
+    };
+    const steps = [["color", "Colours"], ["curve", "Pale colours"], ["white", "Whites"], ["bright", "Brightness"]];
+    const save = async () => {
+      const p = ed.pair;
+      if (ed.step === "color" || ed.step === "curve") {
+        const full = ed.step === "color";
+        p.color = (p.color || []).filter((c) => !(Math.round(c.a[0]) === Math.round(t.A.hs[0]) && (full ? Math.max(c.a[1], c.b[1]) >= 95 : Math.max(c.a[1], c.b[1]) < 95)));
+        p.color.push({ a: [...ed.A.hs], b: [...ed.B.hs] });
+      } else if (ed.step === "white") {
+        p.white = (p.white || []).filter((x) => Math.round(x.a) !== t.A.k).concat([{ a: ed.A.k, b: ed.B.k }]);
+      } else {
+        p.bright = (p.bright || []).filter((x) => Math.round(x.a) !== t.A.bri).concat([{ a: ed.A.bri, b: ed.B.bri }]);
+      }
+      await this.ws({ type: "companion/calibration/save", pair: { a: ed.a, b: ed.b, color: p.color, bright: p.bright, white: p.white } });
+      this._toast(`Saved ${t.label}.`);
+      ed.i += 1; ed.A = ed.B = null; this._renderBody();
+    };
+    const go = (step, i) => { ed.step = step; ed.i = i; ed.A = ed.B = null; this._renderBody(); };
+    const help = {
+      color: "Both show this colour at full saturation. The more vivid one: lower its saturation until both look equally strong. Then turn B's hue until the colours match.",
+      curve: "Both at half saturation (do a few hues). Move B's saturation until it looks as pale as A. Bulbs that only get colourful near the top need this.",
+      white: "Move B's white until it matches A's tone.",
+      bright: "Move B's brightness until it looks as bright as A.",
+    }[ed.step];
+    const card = el("ha-card", {},
+      el("div", { class: "card-header" }, el("h2", { text: `${steps.find(([s]) => s === ed.step)[1]}: ${t.label}${t.saved ? " (saved)" : ""}` })),
+      el("div", { class: "chips", style: "padding:0 16px 8px" }, steps.map(([s, label]) => el("button", { class: `chip${s === ed.step ? " on" : ""}`, onclick: () => go(s, 0) }, label))),
+      el("p", { class: "intro", text: help }),
+      el("div", { class: "card-content cal" }, sliders("A"), sliders("B")),
+      el("div", { class: "actions" },
+        el("ha-button", { appearance: "plain", onclick: () => go(ed.step, (ed.i + t.count - 1) % t.count) }, "Previous"),
+        el("ha-button", { appearance: "plain", onclick: () => go(ed.step, ed.i + 1) }, "Skip"),
+        el("ha-button", { onclick: save }, "They match: save")));
+    show("A"); show("B");
+    view.replaceChildren(head, card);
   }
 
   // ---------------------------------------------------------------- timeline

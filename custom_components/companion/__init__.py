@@ -22,7 +22,8 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
 
 from . import generator
-from .bonds import BondManager
+from .bonds import BondError, BondManager
+from .lights import LightHub
 from .const import BASE_FOLDER, DOMAIN, NETDAEMON_FOLDER, PANEL_ELEMENT, PANEL_URL_PATH, STATIC_URL
 from .store import Store
 from .supervisor import Supervisor, SupervisorError
@@ -30,7 +31,7 @@ from .supervisor import Supervisor, SupervisorError
 _LOGGER = logging.getLogger(__name__)
 FRONTEND = pathlib.Path(__file__).parent / "frontend"
 KIND = vol.In(["automation", "pool", "shape"])
-PLATFORMS = ["switch", "light", "select"]
+PLATFORMS = ["switch", "light"]
 
 
 class Companion:
@@ -42,7 +43,8 @@ class Companion:
         self.store = Store(pathlib.Path(hass.config.path(BASE_FOLDER)))
         self.supervisor = Supervisor(hass)
         self.last_deploy: dict[str, Any] = {}
-        self.bonds = BondManager(hass, pathlib.Path(hass.config.path(BASE_FOLDER)), self.store)
+        self.lights = LightHub(hass, pathlib.Path(hass.config.path(BASE_FOLDER)))
+        self.bonds = BondManager(hass, pathlib.Path(hass.config.path(BASE_FOLDER)), self.lights)
         self.add_switches = None  # set by the switch platform
         self.switches: dict[str | None, Any] = {}
 
@@ -128,8 +130,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         require_admin=True,
         config={"version": companion.version},
     )
+    # The dashboard tile feature ("Bond with…") for every light card.
+    feature_js = FRONTEND / "companion-features.js"
+    fdigest = await hass.async_add_executor_job(lambda: hashlib.sha256(feature_js.read_bytes()).hexdigest()[:10])
+    frontend.add_extra_js_url(hass, f"{STATIC_URL}/companion-features.js?v={fdigest}")
     _register_commands(hass)
     _register_services(hass)
+    await companion.lights.async_load()
     await companion.bonds.async_load()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # Nothing is written to NetDaemon's folder here: a Companion update shows up as a pending change.
@@ -141,6 +148,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if DOMAIN in hass.data:
         await hass.data[DOMAIN].bonds.async_unload()
+        await hass.data[DOMAIN].lights.async_unload()
     frontend.async_remove_panel(hass, PANEL_URL_PATH)
     hass.data.pop(DOMAIN, None)
     return ok
@@ -158,41 +166,53 @@ def _register_commands(hass: HomeAssistant) -> None:
     for command in (
         ws_status, ws_netdaemon, ws_netdaemon_action, ws_netdaemon_log, ws_list, ws_get, ws_save, ws_delete,
         ws_export, ws_import, ws_preview, ws_traces, ws_traces_clear, ws_manifest, ws_pending, ws_apply, ws_command,
-        ws_bonds, ws_bond_save, ws_bond_delete, ws_bond_answer,
+        ws_lights, ws_bond_create, ws_bond_leave, ws_bond_settings, ws_bond_answer,
+        ws_effect_save, ws_effect_delete, ws_effect_try, ws_calibration_show, ws_calibration_save, ws_calibration_pair, ws_calibration_done,
+        ws_light_settings,
         ws_versions, ws_version, ws_discard, ws_live,
     ):
         websocket_api.async_register_command(hass, command)
 
 
+def _originals(hass: HomeAssistant, entity_ids: list[str]) -> list[str]:
+    """Companion lights stand for their original light."""
+    c = _companion(hass)
+    by_wrapper = {w.entity_id: real for real, w in c.lights.wrappers.items() if w.entity_id}
+    return list(dict.fromkeys(by_wrapper.get(e, e) for e in entity_ids))
+
+
 @callback
 def _register_services(hass: HomeAssistant) -> None:
-    """Bond actions for scripts, dashboards and voice: join, leave, dissolve."""
-    if hass.services.has_service(DOMAIN, "bond_join"):
+    """Bonds for scripts, dashboards and voice: bond, unbond, and a bond's settings."""
+    if hass.services.has_service(DOMAIN, "bond"):
         return
+    from homeassistant.exceptions import HomeAssistantError
     from homeassistant.helpers import config_validation as cv
 
+    from .bonds import SETTINGS
+
     entities = vol.All(cv.ensure_list, [cv.entity_id])
+    settings = {vol.Optional(k): object for k in SETTINGS}
 
-    async def join(call):
-        bond = _companion(hass).bonds.bonds.get(call.data["bond_id"])
-        if bond is None:
-            raise vol.Invalid(f"There is no bond '{call.data['bond_id']}'.")
-        await bond.join(call.data["entity_id"])
+    async def bond(call):
+        extra = {k: call.data[k] for k in SETTINGS if k in call.data}
+        try:
+            await _companion(hass).bonds.bond(_originals(hass, call.data["entity_id"]), extra or None)
+        except BondError as e:
+            raise HomeAssistantError(str(e)) from e
 
-    async def leave(call):
+    async def unbond(call):
+        await _companion(hass).bonds.unbond(_originals(hass, call.data["entity_id"]), call.data.get("restore", True))
+
+    async def bond_settings(call):
         m = _companion(hass).bonds
-        for e in call.data["entity_id"]:
-            if (bond := m.bond_of(e)) is not None:
-                await bond.leave([e], restore=call.data.get("restore", True))
+        extra = {k: call.data[k] for k in SETTINGS if k in call.data}
+        for b in {m.bond_of(e) for e in _originals(hass, call.data["entity_id"])} - {None}:
+            await m.set_settings(b.id, extra)
 
-    async def dissolve(call):
-        bond = _companion(hass).bonds.bonds.get(call.data["bond_id"])
-        if bond is not None:
-            await bond._remove(list(bond.members))
-
-    hass.services.async_register(DOMAIN, "bond_join", join, vol.Schema({vol.Required("bond_id"): str, vol.Required("entity_id"): entities}))
-    hass.services.async_register(DOMAIN, "bond_leave", leave, vol.Schema({vol.Required("entity_id"): entities, vol.Optional("restore", default=True): bool}))
-    hass.services.async_register(DOMAIN, "bond_dissolve", dissolve, vol.Schema({vol.Required("bond_id"): str}))
+    hass.services.async_register(DOMAIN, "bond", bond, vol.Schema({vol.Required("entity_id"): entities, **settings}))
+    hass.services.async_register(DOMAIN, "unbond", unbond, vol.Schema({vol.Required("entity_id"): entities, vol.Optional("restore", default=True): bool}))
+    hass.services.async_register(DOMAIN, "bond_settings", bond_settings, vol.Schema({vol.Required("entity_id"): entities, **settings}))
 
 
 def _run(hass: HomeAssistant, func, *args):
@@ -290,8 +310,6 @@ async def ws_save(hass, connection, msg):
         return
     if msg["kind"] == "automation":
         await c.sync_switches()
-    if msg["kind"] == "pool":
-        c.bonds.sync_soon(0.5)  # bonds that use this pool follow it right away
     connection.send_result(msg["id"], {"ok": True, "item": item, "pending": await c.pending()})
 
 
@@ -413,32 +431,140 @@ async def ws_apply(hass, connection, msg):
 
 # ---------------------------------------------------------------- bonds (live; not pending, not NetDaemon)
 
-@websocket_api.websocket_command({vol.Required("type"): "companion/bonds"})
+def _lights_info(hass) -> dict:
+    c = _companion(hass)
+    hub = c.lights
+    return {
+        "bonds": [b.info() for b in sorted(c.bonds.bonds.values(), key=lambda b: b.name.lower())],
+        "effects": sorted(hub.effects.values(), key=lambda e: e["name"].lower()),
+        "pairs": [{"a": p["a"], "b": p["b"], "color": len(p.get("color") or []), "bright": len(p.get("bright") or []), "white": len(p.get("white") or [])} for p in hub.pairs],
+        "settings": hub.settings,
+        "lights": [{"entity_id": real, "companion": w.entity_id, "effect": hub.drivers[real].effect if real in hub.drivers else None}
+                   for real, w in sorted(hub.wrappers.items())],
+    }
+
+
+@websocket_api.websocket_command({vol.Required("type"): "companion/lights"})
 @websocket_api.require_admin
 @websocket_api.async_response
-async def ws_bonds(hass, connection, msg):
-    m = _companion(hass).bonds
-    connection.send_result(msg["id"], [b.info() for b in sorted(m.bonds.values(), key=lambda b: b.name.lower())])
+async def ws_lights(hass, connection, msg):
+    connection.send_result(msg["id"], _lights_info(hass))
 
 
-@websocket_api.websocket_command({
-    vol.Required("type"): "companion/bonds/save", vol.Required("bond"): dict,
-    vol.Optional("members"): vol.Any([str], None), vol.Optional("original_id"): vol.Any(str, None),
-})
+@websocket_api.websocket_command({vol.Required("type"): "companion/bonds/create", vol.Required("entity_ids"): [str], vol.Optional("settings"): dict})
 @websocket_api.require_admin
 @websocket_api.async_response
-async def ws_bond_save(hass, connection, msg):
-    problems, d = await _companion(hass).bonds.save(msg["bond"], msg.get("members"), msg.get("original_id"))
-    m = _companion(hass).bonds
-    connection.send_result(msg["id"], {"ok": not problems, "problems": problems, "bond": m.bonds[d["id"]].info() if not problems else d})
+async def ws_bond_create(hass, connection, msg):
+    try:
+        b = await _companion(hass).bonds.bond(_originals(hass, msg["entity_ids"]), msg.get("settings"))
+    except BondError as e:
+        connection.send_result(msg["id"], {"ok": False, "problems": [str(e)]})
+        return
+    connection.send_result(msg["id"], {"ok": True, "bond": b.info()})
 
 
-@websocket_api.websocket_command({vol.Required("type"): "companion/bonds/delete", vol.Required("bond_id"): str})
+@websocket_api.websocket_command({vol.Required("type"): "companion/bonds/leave", vol.Required("entity_ids"): [str], vol.Optional("restore", default=True): bool})
 @websocket_api.require_admin
 @websocket_api.async_response
-async def ws_bond_delete(hass, connection, msg):
-    await _companion(hass).bonds.delete(msg["bond_id"])
+async def ws_bond_leave(hass, connection, msg):
+    await _companion(hass).bonds.unbond(_originals(hass, msg["entity_ids"]), msg["restore"])
     connection.send_result(msg["id"], {"ok": True})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "companion/bonds/settings", vol.Required("bond_id"): str, vol.Required("settings"): dict})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_bond_settings(hass, connection, msg):
+    m = _companion(hass).bonds
+    if msg["bond_id"] not in m.bonds:
+        connection.send_error(msg["id"], "not_found", "That bond is gone.")
+        return
+    connection.send_result(msg["id"], (await m.set_settings(msg["bond_id"], msg["settings"])).info())
+
+
+@websocket_api.websocket_command({vol.Required("type"): "companion/effects/save", vol.Required("effect"): dict, vol.Optional("original_id"): vol.Any(str, None)})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_effect_save(hass, connection, msg):
+    problems, d = await _companion(hass).lights.save_effect(msg["effect"], msg.get("original_id"))
+    connection.send_result(msg["id"], {"ok": not problems, "problems": problems, "effect": d})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "companion/effects/delete", vol.Required("effect_id"): str})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_effect_delete(hass, connection, msg):
+    await _companion(hass).lights.delete_effect(msg["effect_id"])
+    connection.send_result(msg["id"], {"ok": True})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "companion/effects/try", vol.Required("entity_id"): str, vol.Optional("effect_id"): vol.Any(str, None)})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_effect_try(hass, connection, msg):
+    """Run an effect (or stop: no effect_id) on a light, or on its whole bond."""
+    c = _companion(hass)
+    real = _originals(hass, [msg["entity_id"]])[0]
+    effect = c.lights.effects.get(msg.get("effect_id") or "")
+    if (b := c.bonds.bond_of(real)) is not None:
+        await b.set_look({"on": True, "effect": effect["name"] if effect else "None"}, why="Effect tried in Companion")
+    else:
+        d = c.lights.driver(real)
+        if effect:
+            d.start_effect(effect["id"], {**d.current(), "on": True})
+        else:
+            d.stop_effect()
+    connection.send_result(msg["id"], {"ok": True})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "companion/calibration/show", vol.Required("entity_id"): str, vol.Required("look"): dict})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_calibration_show(hass, connection, msg):
+    """The calibration screen: exactly this command on this light (its bond and effects leave it alone)."""
+    hub = _companion(hass).lights
+    real = _originals(hass, [msg["entity_id"]])[0]
+    hub.show_raw(real, {"on": True, **msg["look"]})
+    connection.send_result(msg["id"], {"ok": True})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "companion/calibration/save", vol.Required("pair"): dict})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_calibration_save(hass, connection, msg):
+    c = _companion(hass)
+    p = msg["pair"]
+    p["a"], p["b"] = _originals(hass, [p["a"]])[0], _originals(hass, [p["b"]])[0]
+    c.lights.save_pair(p)
+    c.bonds.recalibrated()
+    connection.send_result(msg["id"], _lights_info(hass))
+
+
+@websocket_api.websocket_command({vol.Required("type"): "companion/calibration/pair", vol.Required("a"): str, vol.Required("b"): str})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_calibration_pair(hass, connection, msg):
+    """A pair's saved samples, seen from a."""
+    connection.send_result(msg["id"], {"pair": _companion(hass).lights.pair(*_originals(hass, [msg["a"], msg["b"]]))})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "companion/calibration/done"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_calibration_done(hass, connection, msg):
+    """Leave the calibration screen: the lights go back to their bonds."""
+    c = _companion(hass)
+    c.lights.calibrating.clear()
+    c.bonds.recalibrated()
+    connection.send_result(msg["id"], {"ok": True})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "companion/lights/settings", vol.Required("settings"): dict})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_light_settings(hass, connection, msg):
+    await _companion(hass).lights.set_settings(msg["settings"])
+    connection.send_result(msg["id"], _lights_info(hass))
 
 
 @websocket_api.websocket_command({vol.Required("type"): "companion/bonds/answer", vol.Required("token"): str, vol.Required("choice"): vol.In(["apply", "leave", "undo", "keep"])})
