@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.0.3
+
+- **Each mode keeps its colour:** every light and bond remembers the colour each effect had last (Breathe in red stays red; Color loop goes on from the hue it reached), and "None" goes back to the colour from before the effects. A colour picked during Breathe or Color loop keeps the effect in that colour; during Fireplace or Candle (colours of their own) the colour wins.
+- **Changing modes fades** (at least 1 s), including back to "None".
+- **Off and on keep the effect:** turning a light (or a bond) off and on again brings back the effect it was playing, whether you use the Companion light, the original light, a switch or the app.
+- **One off turns the bond off, one on turns it on**, right away and even while an effect plays. Effect frames still waiting are dropped, so nothing turns a light back on after it was turned off.
+- **Which mode a bond keeps:** bonding asks which of the two modes to keep (on the tile and in the panel), or follows the setting: the newest one's or the group's. `companion.bond` takes `keep` (or `start`, to let the setting decide).
+- **Lights → Settings:** when bonding (ask, newest, group), and what new bonds start with (mode, calibration, changes by hand).
+- **Brightness during effects:** a Companion light shows the brightness the effect peaks at (what you set), not the bulb's flicker.
+- A light that leaves a bond no longer shows "Bonded with…" on its tile.
+
 ## 3.0.2
 
 - **Companion lights are named after their light** ("VARMBLIXT (Companion)") and sit on the bulb's own device. They were all called "Companion Companion" on a "Companion" device.
