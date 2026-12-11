@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.4
+
+- **Companion lights stay available:** binds existing Companion lights when slow integrations load after startup or when an original light's entity ID is renamed.
+- **Same name and icon as the original:** Companion lights now mirror their original light's name and icon (and update when the original changes), unless you override them in Home Assistant.
+- **Original light suffix:** original lights get `(base)` appended (configurable or clearable in **Lights → Settings**), alongside the **Hide the original lights** toggle.
+
 ## 3.0.3
 
 - **Each mode keeps its colour:** every light and bond remembers the colour each effect had last (Breathe in red stays red; Color loop goes on from the hue it reached), and "None" goes back to the colour from before the effects. A colour picked during Breathe or Color loop keeps the effect in that colour; during Fireplace or Candle (colours of their own) the colour wins.

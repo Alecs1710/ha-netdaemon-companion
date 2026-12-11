@@ -32,15 +32,22 @@ NO_EFFECT = ("None", "none", "off", "Off", "")
 
 def _originals(hass: HomeAssistant) -> list[str]:
     reg = er.async_get(hass)
-    out = []
+    seen: dict[str, None] = {}
     for st in hass.states.async_all("light"):
         e = reg.async_get(st.entity_id)
-        if e is not None and e.platform == DOMAIN:
+        if e is not None and (e.platform == DOMAIN or e.disabled_by is not None):
             continue
         if st.attributes.get("entity_id"):
             continue  # light groups: their members get their own
-        out.append(st.entity_id)
-    return out
+        seen[st.entity_id] = None
+    for e in reg.entities.values():
+        if e.domain != "light" or e.platform == DOMAIN or e.disabled_by is not None:
+            continue
+        st = hass.states.get(e.entity_id)
+        if st is not None and st.attributes.get("entity_id"):
+            continue
+        seen.setdefault(e.entity_id, None)
+    return list(seen)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
@@ -54,7 +61,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         if new:
             async_add_entities(new)
             c.lights.apply_hiding()
+            c.lights.apply_original_names([w.original for w in new])
 
+    c.lights.ensure_wrapper = lambda entity_id: add([entity_id])
+    entry.async_on_unload(lambda: setattr(c.lights, "ensure_wrapper", None))
     add(_originals(hass))
 
     @callback
@@ -62,12 +72,39 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         entity_id = event.data.get("entity_id", "")
         if not entity_id.startswith("light."):
             return
-        if event.data.get("action") == "create":
-            hass.loop.call_later(5, lambda: add([e for e in _originals(hass) if e == entity_id]))
-        elif event.data.get("action") == "remove" and (w := c.lights.wrappers.pop(entity_id, None)) is not None:
+        action = event.data.get("action")
+        if action == "create":
+            add([e for e in _originals(hass) if e == entity_id])
+        elif action == "remove" and (w := c.lights.wrappers.pop(entity_id, None)) is not None:
+            if entity_id in c.lights.hidden:
+                c.lights.hidden.remove(entity_id)
+            c.lights.renamed.pop(entity_id, None)
             reg = er.async_get(hass)
             if w.entity_id and reg.async_get(w.entity_id):
                 reg.async_remove(w.entity_id)
+        elif action == "update":
+            old_id = event.data.get("old_entity_id")
+            if old_id and old_id in c.lights.wrappers:
+                w = c.lights.wrappers.pop(old_id)
+                w.original = entity_id
+                c.lights.wrappers[entity_id] = w
+                if old_id in c.lights.drivers:
+                    d = c.lights.drivers.pop(old_id)
+                    d.entity_id = entity_id
+                    c.lights.drivers[entity_id] = d
+                if old_id in c.lights.hidden:
+                    c.lights.hidden[c.lights.hidden.index(old_id)] = entity_id
+                if old_id in c.lights.renamed:
+                    c.lights.renamed[entity_id] = c.lights.renamed.pop(old_id)
+            if (w := c.lights.wrappers.get(entity_id)) is not None:
+                reg_entry = er.async_get(hass).async_get(entity_id)
+                if reg_entry is not None and reg_entry.device_id:
+                    w.device_entry = dr.async_get(hass).async_get(reg_entry.device_id)
+                c.lights.apply_original_names([entity_id])
+                if w.hass:
+                    w.async_write_ha_state()
+            elif entity_id in _originals(hass):
+                add([entity_id])
 
     entry.async_on_unload(hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, registry_changed))
     # Lights that only show up after Companion started (slow integrations).
@@ -81,7 +118,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
 class CompanionLight(LightEntity):
     _attr_should_poll = False
     _attr_supported_features = LightEntityFeature.EFFECT | LightEntityFeature.TRANSITION
-    _attr_icon = "mdi:lightbulb-auto"
 
     def __init__(self, companion, original: str) -> None:
         self._c = companion
@@ -113,7 +149,14 @@ class CompanionLight(LightEntity):
 
     @property
     def name(self) -> str | None:
-        return f"{str(self._a.get('friendly_name') or self.original).strip()} (Companion)"
+        return self._hub.clean_name(self.original)
+
+    @property
+    def icon(self) -> str | None:
+        entry = er.async_get(self.hass).async_get(self.original)
+        if entry is not None and entry.icon:
+            return entry.icon
+        return self._a.get("icon")
 
     @property
     def available(self) -> bool:
