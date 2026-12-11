@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.5
+
+- **Cycle modes from Home Assistant:** added the `companion.cycle_mode` action to step forward or backward through a light's modes (`None`, Companion effects, and optionally native bulb effects, or a custom `modes` list) from automations, switches, or dashboard tap actions.
+
 ## 3.0.4
 
 - **Companion lights stay available:** binds existing Companion lights when slow integrations load after startup or when an original light's entity ID is renamed.
