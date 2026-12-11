@@ -212,9 +212,45 @@ def _register_services(hass: HomeAssistant) -> None:
         for b in {m.bond_of(e) for e in _originals(hass, call.data["entity_id"])} - {None}:
             await m.set_settings(b.id, extra)
 
+    async def cycle_mode(call):
+        c = _companion(hass)
+        seen_bonds: set[str] = set()
+        direction = -1 if call.data.get("direction") == "previous" else 1
+        custom_modes = call.data.get("modes")
+        include_native = call.data.get("include_native", True)
+        for real in _originals(hass, call.data["entity_id"]):
+            b = c.bonds.bond_of(real)
+            if b is not None:
+                if b.id in seen_bonds:
+                    continue
+                seen_bonds.add(b.id)
+            w = c.lights.wrappers.get(real)
+            if w is None:
+                continue
+            if custom_modes:
+                pool = list(custom_modes)
+            elif include_native:
+                pool = list(w.effect_list)
+            else:
+                pool = ["None", *c.lights.effect_names()]
+            if not pool:
+                continue
+            current = w.effect or "None"
+            if current in pool:
+                nxt = pool[(pool.index(current) + direction) % len(pool)]
+            else:
+                nxt = pool[0] if direction == 1 else pool[-1]
+            await w.async_turn_on(effect=nxt)
+
     hass.services.async_register(DOMAIN, "bond", bond, vol.Schema({vol.Required("entity_id"): entities, vol.Optional("keep"): cv.entity_id, vol.Optional("start"): cv.entity_id, **settings}))
     hass.services.async_register(DOMAIN, "unbond", unbond, vol.Schema({vol.Required("entity_id"): entities, vol.Optional("restore", default=True): bool}))
     hass.services.async_register(DOMAIN, "bond_settings", bond_settings, vol.Schema({vol.Required("entity_id"): entities, **settings}))
+    hass.services.async_register(DOMAIN, "cycle_mode", cycle_mode, vol.Schema({
+        vol.Required("entity_id"): entities,
+        vol.Optional("direction", default="next"): vol.In(["next", "previous"]),
+        vol.Optional("include_native", default=True): bool,
+        vol.Optional("modes"): vol.All(cv.ensure_list, [cv.string]),
+    }))
 
 
 def _run(hass: HomeAssistant, func, *args):

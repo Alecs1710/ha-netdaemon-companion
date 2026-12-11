@@ -53,3 +53,23 @@ bond_settings:
       selector:
         select:
           options: [apply, ask, keep, snap, leave]
+cycle_mode:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          multiple: true
+          domain: light
+    direction:
+      default: next
+      selector:
+        select:
+          options: [next, previous]
+    include_native:
+      default: true
+      selector:
+        boolean:
+    modes:
+      selector:
+        object:
