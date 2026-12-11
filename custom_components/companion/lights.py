@@ -30,7 +30,7 @@ from . import effects as fx
 _LOGGER = logging.getLogger(__name__)
 ECHO_SECONDS = 2.5  # reports this soon after Companion's command are the device answering it
 DEFAULT_SETTINGS = {
-    "pace": 0.5, "hide_originals": False,
+    "pace": 0.5, "hide_originals": False, "original_suffix": "(base)",
     # Bonding: whose mode a bond keeps (ask, the newest member's, or the group's) and what new bonds start with.
     "bond_keep": "ask", "bond_mode": "mirror", "bond_calibration": "ceiling", "bond_manual": "apply",
 }
@@ -195,9 +195,11 @@ class LightHub:
         self.drivers: dict[str, Driver] = {}
         self.calibrating: set[str] = set()  # lights on the calibration screen: bonds and effects leave them alone
         self.hidden: list[str] = []  # originals Companion hid
+        self.renamed: dict[str, dict[str, str | None]] = {}  # original -> {"prev": ..., "applied": ...}
         self.listeners: list[Callable[[], None]] = []
         self._unsubs: list[Callable] = []
         self.wrappers: dict[str, Any] = {}  # real light -> its Companion light
+        self.ensure_wrapper: Callable[[str], None] | None = None
         self.is_bonded: Callable[[str], bool] = lambda _e: False  # set by the bonds (they run their own effects)
 
     @property
@@ -234,6 +236,7 @@ class LightHub:
         self.settings = {**DEFAULT_SETTINGS, **(saved.get("settings") or {})}
         self.pairs = list(saved.get("pairs") or [])
         self.hidden = list(saved.get("hidden") or [])
+        self.renamed = {k: dict(v) for k, v in (saved.get("renamed") or {}).items() if isinstance(v, dict)}
         self.calibration = cal.Calibration(self.pairs)
         self.effects = {e["id"]: e for e in await self.hass.async_add_executor_job(self._read_effects)}
         self._unsubs.append(self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._on_state))
@@ -246,7 +249,7 @@ class LightHub:
                 self.driver(entity_id).start_effect(effect_id, base)
 
     def _persist(self) -> dict:
-        return {"settings": self.settings, "pairs": self.pairs, "hidden": self.hidden,
+        return {"settings": self.settings, "pairs": self.pairs, "hidden": self.hidden, "renamed": self.renamed,
                 "running": {e: d.effect for e, d in self.drivers.items() if d.effect},
                 "modes": {e: d.modes for e, d in self.drivers.items() if d.modes}}
 
@@ -267,11 +270,18 @@ class LightHub:
     @callback
     def _on_state(self, event: Event) -> None:
         entity_id = event.data.get("entity_id")
+        new = event.data.get("new_state")
+        if entity_id and entity_id.startswith("light.") and entity_id not in self.wrappers and self.ensure_wrapper is not None:
+            if new is not None and not new.attributes.get("entity_id"):
+                from homeassistant.helpers import entity_registry as er
+
+                e = er.async_get(self.hass).async_get(entity_id)
+                if e is None or (e.platform != "companion" and e.disabled_by is None):
+                    self.ensure_wrapper(entity_id)
         w = self.wrappers.get(entity_id)
         if w is not None and w.hass:
             w.async_write_ha_state()
         d = self.drivers.get(entity_id)
-        new = event.data.get("new_state")
         if d is None or new is None:
             return
         ours = new.context is not None and new.context.id in d.ours
@@ -363,6 +373,9 @@ class LightHub:
         if "hide_originals" in change:
             self.settings["hide_originals"] = bool(change["hide_originals"])
             self.apply_hiding()
+        if "original_suffix" in change:
+            self.settings["original_suffix"] = str(change["original_suffix"] or "").strip()
+            self.apply_original_names()
         for key, allowed in CHOICES.items():
             if change.get(key) in allowed:
                 self.settings[key] = change[key]
@@ -386,3 +399,68 @@ class LightHub:
             if (e := reg.async_get(entity_id)) and e.hidden_by is None:
                 reg.async_update_entity(entity_id, hidden_by=er.RegistryEntryHider.INTEGRATION)
                 self.hidden.append(entity_id)
+
+    def clean_name(self, entity_id: str) -> str:
+        """The original light's name without Companion's suffix."""
+        from homeassistant.helpers import entity_registry as er
+
+        e = er.async_get(self.hass).async_get(entity_id)
+        info = self.renamed.get(entity_id)
+        if info and e is not None and e.name == info.get("applied"):
+            base = info.get("prev") or e.original_name
+        elif e is not None:
+            base = e.name or e.original_name
+        else:
+            base = None
+        if not base:
+            st = self.hass.states.get(entity_id)
+            base = st.attributes.get("friendly_name") if st else None
+        return str(base).strip() if base else entity_id
+
+    def apply_original_names(self, entity_ids: list[str] | None = None) -> None:
+        """Append the configured suffix (e.g. '(base)') to original lights, or restore them if cleared."""
+        from homeassistant.helpers import entity_registry as er
+
+        reg = er.async_get(self.hass)
+        suffix = str(self.settings.get("original_suffix", "(base)") or "").strip()
+        targets = list(self.wrappers) if entity_ids is None else [eid for eid in entity_ids if eid in self.wrappers]
+        changed = False
+
+        if not suffix:
+            for eid in list(self.renamed):
+                if entity_ids is not None and eid not in targets:
+                    continue
+                info = self.renamed.pop(eid)
+                changed = True
+                if (e := reg.async_get(eid)) is not None and e.name == info.get("applied"):
+                    reg.async_update_entity(eid, name=info.get("prev"))
+            if changed:
+                self._store.async_delay_save(self._persist, 1)
+            return
+
+        for eid in targets:
+            e = reg.async_get(eid)
+            if e is None:
+                continue
+            info = self.renamed.get(eid)
+            if info and e.name == info.get("applied"):
+                base = info.get("prev") or e.original_name
+                prev = info.get("prev")
+            else:
+                base = e.name or e.original_name
+                prev = e.name
+            if not base:
+                st = self.hass.states.get(eid)
+                base = str(st.attributes.get("friendly_name") or "").strip() if st else ""
+            if not base:
+                continue
+            if base.endswith(f" {suffix}") or base == suffix:
+                continue
+            target = f"{base} {suffix}"
+            if e.name != target:
+                reg.async_update_entity(eid, name=target)
+            if self.renamed.get(eid) != {"prev": prev, "applied": target}:
+                self.renamed[eid] = {"prev": prev, "applied": target}
+                changed = True
+        if changed:
+            self._store.async_delay_save(self._persist, 1)
