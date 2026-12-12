@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.8
+
+- **Clean up empty Companion devices:** removes leftover `Companion` service/device entries with no entities from earlier versions.
+
 ## 3.0.7
 
 - **Clean up orphaned Companion lights:** removes stale `light.*_companion` entities whose original light no longer exists (preventing duplicate `*_companion_2` entities).
