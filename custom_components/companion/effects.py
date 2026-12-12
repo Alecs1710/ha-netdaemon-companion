@@ -52,13 +52,13 @@ def loops_hue(effect: dict) -> bool:
 BUILT_IN = [
     {"id": "fireplace", "name": "Fireplace", "speed": 1.0, "order": "random", "smooth": True,
      # Full saturation only: lower saturations look white on many bulbs (calibration fixes the rest).
-     "frames": [{"hue": [12, 30], "saturation": 100, "brightness": [30, 100], "time": [0.6, 1.6]}]},
+     "frames": [{"hue": [12, 30], "saturation": 100, "brightness": [30, 100], "time": [0.9, 2.0]}]},
     {"id": "candle", "name": "Candle", "speed": 1.0, "order": "random", "smooth": True,
-     "frames": [{"kelvin": [2000, 2300], "brightness": [55, 90], "time": [0.4, 1.0]}]},
+     "frames": [{"kelvin": [2000, 2300], "brightness": [55, 90], "time": [0.8, 1.8]}]},
     {"id": "breathe", "name": "Breathe", "speed": 1.0, "order": "sequence", "smooth": True,
-     "frames": [{"brightness": 15, "time": 2.5}, {"brightness": 100, "time": 2.5}]},
+     "frames": [{"brightness": 15, "time": 3.0}, {"brightness": 100, "time": 3.0}]},
     {"id": "colorloop", "name": "Color loop", "speed": 1.0, "order": "sequence", "smooth": True,
-     "frames": [{"hue_step": 20, "saturation": 100, "brightness": 100, "time": 2.0}]},
+     "frames": [{"hue_step": 45, "saturation": 100, "brightness": 100, "time": 4.5}]},
 ]
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.0.10
+
+- **Smoother effects, much less traffic:**
+  - **Delta-only commands:** Companion only sends attributes that actually changed from the previous frame (e.g. `Breathe` only sends `brightness`, `Color loop` only sends `hs_color`) and skips no-op frames completely.
+  - **Drift-free timing & seamless transitions:** effect loops track exact frame deadlines and slightly overlap hardware transitions so bulbs never pause between frames.
+  - **Tuned built-in effects:** longer hardware-interpolated `Color loop` (`45°` over `4.5 s`), smoother `Candle` and `Fireplace` flicker intervals, and `3.0 s` `Breathe` cycles for significantly fewer Zigbee/Wi-Fi commands.
+
 ## 3.0.9
 
 - **Independent mode actually spreads & alternates:** in `independent` bond mode, `Color loop` and sequence effects stagger across lights by default instead of mirroring identically, and bonds support **Forward**, **Reverse**, or **Alternate** (opposite per light) direction.

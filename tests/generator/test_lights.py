@@ -29,15 +29,15 @@ class EffectTests(unittest.TestCase):
         loop = {**self.built_in("colorloop"), "speed": 2.0}
         p = fx.Player(loop, {"hs_color": [350, 80]})
         hues = [p.next()[0]["hs_color"][0] for _ in range(3)]
-        self.assertEqual([10.0, 30.0, 50.0], hues)
-        self.assertEqual(1.0, p.next()[1])
+        self.assertEqual([35.0, 80.0, 125.0], hues)
+        self.assertEqual(2.25, p.next()[1])
 
     def test_player_supports_reverse_direction_hue_offset_frame_offset_and_speed(self):
         loop = self.built_in("colorloop")
         p_rev = fx.Player(loop, {"hs_color": [10, 80]}, direction=-1, speed=2.0, hue_offset=180)
         hues = [p_rev.next()[0]["hs_color"][0] for _ in range(3)]
-        self.assertEqual([170.0, 150.0, 130.0], hues)
-        self.assertEqual(1.0, p_rev.next()[1])
+        self.assertEqual([145.0, 100.0, 55.0], hues)
+        self.assertEqual(2.25, p_rev.next()[1])
 
         breathe = self.built_in("breathe")
         p_off = fx.Player(breathe, {"brightness": 100}, frame_offset=1)
@@ -52,11 +52,11 @@ class EffectTests(unittest.TestCase):
     def test_mode_change_fades_and_loops_remember_their_hue(self):
         p = fx.Player(self.built_in("colorloop"), {"hs_color": [100, 90], "brightness": 255}, fade=fx.FADE)
         look, t, tr = p.next()
-        self.assertEqual((2.0, 2.0), (t, tr))  # already at least the fade
+        self.assertEqual((4.5, 4.5), (t, tr))  # already at least the fade
         p2 = fx.Player({**self.built_in("breathe"), "speed": 10}, {"hs_color": [10, 50]}, fade=fx.FADE)
         _, t, tr = p2.next()
         self.assertEqual((fx.FADE, fx.FADE), (t, tr))  # a fast effect still fades in from the mode before
-        self.assertEqual({"hs_color": [120.0, 90]}, p.color_now())
+        self.assertEqual({"hs_color": [145.0, 90]}, p.color_now())
         self.assertTrue(fx.uses_base_color(self.built_in("breathe")))
         self.assertFalse(fx.uses_base_color(self.built_in("fireplace")))
         self.assertEqual({"on": True, "brightness": 9, "color_temp_kelvin": 3000}, fx.with_color({"on": True, "brightness": 9, "hs_color": [1, 2]}, {"color_temp_kelvin": 3000}))
