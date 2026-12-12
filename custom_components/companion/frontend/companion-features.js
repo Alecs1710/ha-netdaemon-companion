@@ -31,7 +31,7 @@ class CompanionBondFeature extends HTMLElement {
     return out;
   }
 
-  _name(id) { return String(this._hass.states[id]?.attributes?.friendly_name || id).trim(); }
+  _name(id, info) { return String(info?.[id]?.friendly_name || this._hass.states[id]?.attributes?.friendly_name || id).trim(); }
 
   // What a light (or its bond) is doing: its effect, "no effect" or "off".
   _mode(info, id) {
@@ -39,7 +39,7 @@ class CompanionBondFeature extends HTMLElement {
     if (!a || a.state === "off") return "off";
     return a.effect && a.effect !== "None" ? a.effect : "on, no effect";
   }
-  _group(info, id) { return [id, ...(info[id]?.bonded_with || [])].map((x) => this._name(x)).join(" + "); }
+  _group(info, id) { return [id, ...(info[id]?.bonded_with || [])].map((x) => this._name(x, info)).join(" + "); }
 
   // Which of the two modes the bond keeps: a small dialog over the page, in Home Assistant's colours.
   _ask(title, choices) {
@@ -104,7 +104,7 @@ class CompanionBondFeature extends HTMLElement {
     const me = st.attributes.original || this._entityId;
     const info = this._bondInfo();
     const mine = info[me];
-    const names = Object.keys(info).map((x) => this._name(x)).join("|");
+    const names = Object.keys(info).map((x) => this._name(x, info)).join("|");
     const key = JSON.stringify([me, mine?.bonded_with, mine?.bond_mode, names, NATIVE.map((t) => !!customElements.get(t))]);
     if (key === this._key) return;
     this._key = key;
@@ -114,7 +114,7 @@ class CompanionBondFeature extends HTMLElement {
     row.className = "row";
     if (mine?.bonded_with?.length) {
       row.append(
-        this._menu(`Bonded with ${mine.bonded_with.map((x) => this._name(x)).join(", ")}`, mine.bond_mode,
+        this._menu(`Bonded with ${mine.bonded_with.map((x) => this._name(x, info)).join(", ")}`, mine.bond_mode,
           Object.entries(MODES).map(([value, label]) => ({ value, label })), (v) => call("bond_settings", { entity_id: [me], mode: v })),
         this._button("Leave", () => call("unbond", { entity_id: [me] })));
     } else {
@@ -123,17 +123,17 @@ class CompanionBondFeature extends HTMLElement {
         if (orig === me || seen.has(orig) || !a.bonded_with?.length) continue;
         const group = [orig, ...a.bonded_with];
         group.forEach((x) => seen.add(x));
-        options.push({ value: orig, label: `Join ${group.map((x) => this._name(x)).join(" + ")}` });
+        options.push({ value: orig, label: `Join ${group.map((x) => this._name(x, info)).join(" + ")}` });
       }
-      for (const orig of Object.keys(info).sort((x, y) => this._name(x).localeCompare(this._name(y)))) {
-        if (orig !== me && !seen.has(orig)) options.push({ value: orig, label: this._name(orig) });
+      for (const orig of Object.keys(info).sort((x, y) => this._name(x, info).localeCompare(this._name(y, info)))) {
+        if (orig !== me && !seen.has(orig)) options.push({ value: orig, label: this._name(orig, info) });
       }
       row.append(this._menu("Bond with…", "", options, async (v) => {
         // Lights → Settings → When bonding: ask here, or let Companion keep the newest's or the group's mode.
         if ((info[me]?.bond_keep || "ask") !== "ask") { call("bond", { entity_id: [me, v], start: me }); return; }
         const keep = await this._ask("Which mode should the bond keep?", [
           [v, `${this._group(info, v)}: ${this._mode(info, v)}`],
-          [me, `${this._name(me)}: ${this._mode(info, me)}`]]);
+          [me, `${this._name(me, info)}: ${this._mode(info, me)}`]]);
         if (keep) call("bond", { entity_id: [me, v], keep });
         else { this._key = null; this._draw(); }
       }));
