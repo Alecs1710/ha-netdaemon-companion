@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.15
+
+- **Removed the built-in updater** added in 3.0.11 and 3.0.14: the Check for update, Update & Restart HA and Restart HA buttons, the update banner and the GitHub release check. Update Companion from HACS and restart from Home Assistant's own Settings, as before.
+
 ## 3.0.14
 
 - **Real update check in Status:** **Check for update** now refreshes HACS's Companion repository directly (`repo.update_repository(force=True)`) and checks GitHub's latest release so it works even when `homeassistant.update_entity` is a no-op.
