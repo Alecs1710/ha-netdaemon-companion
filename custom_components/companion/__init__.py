@@ -139,14 +139,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await companion.lights.async_load()
     await companion.bonds.async_load()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    # Clean up empty Companion-owned devices left over from earlier versions.
+    # Clean up empty devices still linked to Companion (or remove them if Companion is their only entry).
     from homeassistant.helpers import device_registry as dr
 
     dev_reg = dr.async_get(hass)
     ent_reg = er.async_get(hass)
     for dev in list(dr.async_entries_for_config_entry(dev_reg, entry.entry_id)):
-        if any(i[0] == DOMAIN for i in dev.identifiers) and not er.async_entries_for_device(ent_reg, dev.id, include_disabled_entities=True):
-            dev_reg.async_remove_device(dev.id)
+        if not er.async_entries_for_device(ent_reg, dev.id, include_disabled_entities=True):
+            if dev.config_entries <= {entry.entry_id}:
+                dev_reg.async_remove_device(dev.id)
+            else:
+                dev_reg.async_update_device(dev.id, remove_config_entry_id=entry.entry_id)
     # Nothing is written to NetDaemon's folder here: a Companion update shows up as a pending change.
     hass.async_create_task(companion.pending())
     return True
