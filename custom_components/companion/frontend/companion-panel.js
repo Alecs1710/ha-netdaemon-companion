@@ -1154,12 +1154,27 @@ class CompanionPanel extends HTMLElement {
         const bonded = st?.attributes?.bonded_with?.length;
         const mode = this._modeText(l.entity_id);
         const stateText = st?.state === "unavailable" ? "unavailable" : mode;
+        const spd = bonded ? (st?.attributes?.effect_speed ?? 1) : (l.speed ?? 1);
+        const dir = bonded ? (st?.attributes?.effect_direction || "forward") : (l.direction || "forward");
+        const fxMeta = [spd !== 1 ? `${spd}×` : "", dir !== "forward" ? dir : ""].filter(Boolean).join(" · ");
         return this._item({
           icon: MDI.bulb,
           head: this._name(l.entity_id),
-          sub: `${stateText}${bonded ? ` · bonded (${st.attributes.bond_mode || "mirror"})` : ""}`,
+          sub: `${stateText}${fxMeta ? ` · ${fxMeta}` : ""}${bonded ? ` · bonded (${st.attributes.bond_mode || "mirror"})` : ""}`,
           onclick: () => this._moreInfo(cid),
-          end: bonded ? el("span", { class: "chip dry", text: "Bonded" }) : null,
+          end: [
+            bonded ? el("span", { class: "chip dry", text: "Bonded" }) : null,
+            el("ha-icon-button", {
+              ".path": MDI.calibrate,
+              ".label": "Effect speed & direction",
+              title: "Effect speed & direction",
+              onclick: (e) => {
+                e.stopPropagation();
+                if (bonded && st?.attributes?.bond_id) this._open("bond", st.attributes.bond_id);
+                else this._lightEffectSettingsModal(l);
+              },
+            }),
+          ],
         });
       });
       cards.push(
@@ -1195,6 +1210,24 @@ class CompanionPanel extends HTMLElement {
         el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Bonding Defaults" })), el("div", { class: "card-content" }, bondSettings)));
     }
     view.replaceChildren(...this._questionAlerts(info.bonds), nav, ...cards);
+  }
+
+  _lightEffectSettingsModal(l) {
+    let data = { speed: l.speed ?? 1.0, direction: l.direction || "forward" };
+    const form = this._form([
+      { name: "speed", label: "Effect speed", selector: { number: { mode: "slider", min: 0.1, max: 5, step: 0.1 } } },
+      { name: "direction", label: "Effect direction", required: true, selector: { select: { mode: "dropdown", options: [
+        { value: "forward", label: "Forward" },
+        { value: "reverse", label: "Reverse" },
+      ] } } },
+    ], data, (v) => { data = v; form.data = v; });
+    this._modal(this._name(l.entity_id), form, el("div", { class: "buttons" },
+      el("ha-button", { appearance: "plain", onclick: () => this._closeModal() }, "Cancel"),
+      el("ha-button", { onclick: async () => {
+        await this.ws({ type: "companion/lights/effect_settings", entity_id: l.entity_id, speed: data.speed, direction: data.direction });
+        this._closeModal();
+        this._renderBody();
+      } }, "Save")));
   }
 
   // What a light (or its bond) is doing, from its Companion light: its effect, "on, no effect" or "off".
@@ -1236,8 +1269,25 @@ class CompanionPanel extends HTMLElement {
     const follow = this._form([
       { name: "mode", label: "How they follow a change", required: true, selector: { select: { mode: "dropdown", options: BOND_MODES.map(([value, label]) => ({ value, label })) } } },
       { name: "delay", label: "Delay (seconds)", helper: "Wave: between one member and the next. Random: the longest a member waits.", selector: { number: { mode: "box", min: 0, max: 30, step: 0.1 } } },
-      ...(b.kind === "light" ? [{ name: "calibration", label: "Calibration", required: true, helper: "The bond's colours and brightness, from its members only. Ceiling: as vivid and bright as the best member can be (weaker ones do their most). Floor: as the weakest (better ones are held back, so all match). Average: in between. None: the same values to all.", selector: { select: { mode: "dropdown", options: CALIBRATIONS.map(([value, label]) => ({ value, label })) } } }] : []),
-    ], { mode: s.mode, delay: s.delay, calibration: s.calibration }, (v) => { follow.data = v; save({ mode: v.mode, delay: v.delay, ...(v.calibration ? { calibration: v.calibration } : {}) }); });
+      ...(b.kind === "light" ? [
+        { name: "calibration", label: "Calibration", required: true, helper: "The bond's colours and brightness, from its members only. Ceiling: as vivid and bright as the best member can be (weaker ones do their most). Floor: as the weakest (better ones are held back, so all match). Average: in between. None: the same values to all.", selector: { select: { mode: "dropdown", options: CALIBRATIONS.map(([value, label]) => ({ value, label })) } } },
+        { name: "effect_speed", label: "Effect speed", selector: { number: { mode: "slider", min: 0.1, max: 5, step: 0.1 } } },
+        { name: "effect_direction", label: "Effect direction", required: true, selector: { select: { mode: "dropdown", options: [
+          { value: "forward", label: "Forward" },
+          { value: "reverse", label: "Reverse" },
+          { value: "alternate", label: "Alternate (opposite per light in independent mode)" },
+        ] } } },
+        { name: "effect_spread", label: "Misalign / spread in independent mode", helper: "Stagger each light along the colour wheel or frames instead of mirroring.", selector: { boolean: {} } },
+      ] : []),
+    ], { mode: s.mode, delay: s.delay, calibration: s.calibration, effect_speed: s.effect_speed ?? 1.0, effect_direction: s.effect_direction || "forward", effect_spread: s.effect_spread !== false }, (v) => {
+      follow.data = v;
+      save({
+        mode: v.mode,
+        delay: v.delay,
+        ...(v.calibration ? { calibration: v.calibration } : {}),
+        ...(b.kind === "light" ? { effect_speed: v.effect_speed, effect_direction: v.effect_direction, effect_spread: v.effect_spread } : {}),
+      });
+    });
     const manual = this._form([
       { name: "manual", label: "When one of them is changed by hand", required: true, selector: { select: { mode: "dropdown", options: BOND_MANUAL.map(([value, label]) => ({ value, label })) } } },
       ...(s.manual === "ask" ? [

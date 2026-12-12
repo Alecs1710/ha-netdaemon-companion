@@ -51,6 +51,8 @@ class Driver:
         self.effect_base: dict = {}  # the look it plays around (its brightness is the effect's peak)
         self.resume: str | None = None  # the effect it had when turned off: it comes back when turned on
         self.modes: dict[str, dict] = {}  # the colour each mode had last ("": no effect)
+        self.effect_speed: float = 1.0
+        self.effect_direction: str = "forward"
         self._player: fx.Player | None = None
         self._fx: asyncio.Task | None = None
 
@@ -175,7 +177,13 @@ class Driver:
         self._player = None
 
     async def _play(self, effect: dict, base: dict, fade: float = 0.0) -> None:
-        player = self._player = fx.Player(effect, base, fade=fade)
+        player = self._player = fx.Player(
+            effect,
+            base,
+            fade=fade,
+            speed=self.effect_speed,
+            direction=-1 if self.effect_direction == "reverse" else 1,
+        )
         while True:
             look, t, transition = player.next()
             t = max(t, self.hub.pace)
@@ -242,6 +250,14 @@ class LightHub:
         self._unsubs.append(self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._on_state))
         for entity_id, modes in (saved.get("modes") or {}).items():
             self.driver(entity_id).modes = dict(modes)
+        for entity_id, cfg in (saved.get("light_effects") or {}).items():
+            if not isinstance(cfg, dict):
+                continue
+            d = self.driver(entity_id)
+            if cfg.get("speed") is not None:
+                d.effect_speed = max(0.1, min(10.0, float(cfg["speed"])))
+            if cfg.get("direction") in ("forward", "reverse"):
+                d.effect_direction = cfg["direction"]
         for entity_id, effect_id in (saved.get("running") or {}).items():
             st = self.hass.states.get(entity_id)
             base = self.driver(entity_id).current() if st else {}
@@ -251,7 +267,12 @@ class LightHub:
     def _persist(self) -> dict:
         return {"settings": self.settings, "pairs": self.pairs, "hidden": self.hidden, "renamed": self.renamed,
                 "running": {e: d.effect for e, d in self.drivers.items() if d.effect},
-                "modes": {e: d.modes for e, d in self.drivers.items() if d.modes}}
+                "modes": {e: d.modes for e, d in self.drivers.items() if d.modes},
+                "light_effects": {
+                    e: {"speed": d.effect_speed, "direction": d.effect_direction}
+                    for e, d in self.drivers.items()
+                    if d.effect_speed != 1.0 or d.effect_direction != "forward"
+                }}
 
     def changed(self) -> None:
         self._store.async_delay_save(self._persist, 1)
@@ -379,6 +400,20 @@ class LightHub:
         for key, allowed in CHOICES.items():
             if change.get(key) in allowed:
                 self.settings[key] = change[key]
+        self.changed()
+
+    def set_light_effect_settings(self, entity_id: str, speed: float | None = None, direction: str | None = None) -> None:
+        """Per-light effect speed & direction; restarts a running solo effect immediately."""
+        d = self.driver(entity_id)
+        if speed is not None:
+            d.effect_speed = max(0.1, min(10.0, float(speed)))
+        if direction in ("forward", "reverse"):
+            d.effect_direction = direction
+        if d.effect:
+            base = dict(d.effect_base)
+            if d._player is not None:
+                base = fx.with_color(base, d._player.color_now())
+            d.start_effect(d.effect, base, color_given=True)
         self.changed()
 
     def bond_defaults(self) -> dict:

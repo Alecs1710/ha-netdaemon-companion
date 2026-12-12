@@ -39,7 +39,10 @@ LOOP_LIMIT = 4  # this many automatic "apply to all" within LOOP_WINDOW means th
 LOOP_WINDOW = 15
 MISSING = object()
 NO_EFFECT = (None, "", "none", "None", "off", "Off")
-SETTINGS = {"mode": "mirror", "delay": 0.5, "manual": "apply", "notify": [], "timeout": 120, "default": "apply", "calibration": "ceiling"}
+SETTINGS = {
+    "mode": "mirror", "delay": 0.5, "manual": "apply", "notify": [], "timeout": 120, "default": "apply", "calibration": "ceiling",
+    "effect_speed": 1.0, "effect_direction": "forward", "effect_spread": True,
+}
 
 
 def normalize_settings(d: dict) -> dict:
@@ -52,6 +55,9 @@ def normalize_settings(d: dict) -> dict:
         "timeout": max(10, min(3600, int(d["timeout"] or 120))),
         "default": d["default"] if d["default"] in bl.CHOICES else "apply",
         "calibration": d["calibration"] if d["calibration"] in cal.METHODS else "ceiling",
+        "effect_speed": max(0.1, min(10.0, float(d["effect_speed"] if d["effect_speed"] != "" else 1.0))),
+        "effect_direction": d["effect_direction"] if d["effect_direction"] in ("forward", "reverse", "alternate") else "forward",
+        "effect_spread": bool(d["effect_spread"]),
     }
 
 
@@ -194,7 +200,15 @@ class BondManager:
         if len(everyone) < 2:
             raise BondError("A bond needs at least two members.")
         kept = self.state_of(keep) if keep else None
-        kept_from_bond = keep is not None and self.bond_of(keep) is not None
+        kept_bond = self.bond_of(keep) if keep else None
+        kept_from_bond = kept_bond is not None
+        kept_fx: dict = {}
+        if keep:
+            if kept_bond is not None:
+                kept_fx = {k: kept_bond.d[k] for k in ("effect_speed", "effect_direction", "effect_spread")}
+            else:
+                kd = self.hub.driver(keep)
+                kept_fx = {"effect_speed": kd.effect_speed, "effect_direction": kd.effect_direction}
         if existing:
             bond = max(existing, key=lambda b: len(b.members))
             for other in existing:
@@ -202,7 +216,9 @@ class BondManager:
                     await bond.absorb(other)
         else:
             bid = secrets.token_hex(4)
-            bond = self.bonds[bid] = Bond(self, bid, {"settings": normalize_settings({**self.hub.bond_defaults(), **(settings or {})})})
+            bond = self.bonds[bid] = Bond(self, bid, {"settings": normalize_settings({**self.hub.bond_defaults(), **kept_fx, **(settings or {})})})
+        if kept_fx and existing:
+            bond.d = normalize_settings({**bond.d, **kept_fx})
         if settings:
             bond.d = normalize_settings({**bond.d, **settings})
         await bond.add([e for e in entity_ids if e not in bond.members])
@@ -226,7 +242,7 @@ class BondManager:
         bond = self.bonds[bond_id]
         old = bond.d
         bond.d = normalize_settings({**bond.d, **change})
-        if bond.d["calibration"] != old["calibration"] or bond.d["mode"] != old["mode"]:
+        if any(bond.d[k] != old[k] for k in ("calibration", "mode", "effect_speed", "effect_direction", "effect_spread")):
             bond.refresh()
         bond.trace("note", "Settings changed: " + ", ".join(f"{k} {v}" for k, v in change.items()))
         self.changed(bond)
@@ -439,19 +455,38 @@ class Bond:
             self._propagation.cancel()
 
     def _start_effect(self, fade: float = 0.0) -> None:
-        """Independent: every member runs its own copy; otherwise one series spread in the bond's mode."""
+        """Independent: every member runs its own copy (spread/inverted as configured); otherwise one series spread in the bond's mode."""
         effect = self.hub.effects.get(self.effect)
         if effect is None:
             self.effect = None
             return
+        speed = self.d["effect_speed"]
+        base_dir = -1 if self.d["effect_direction"] == "reverse" else 1
         if self.d["mode"] == "independent":
-            for i, e in enumerate(list(self.members)):
-                self._fx.append(self.hass.async_create_task(self._play(effect, [e], seed=i, fade=fade)))
+            members = list(self.members)
+            n = len(members)
+            spread = self.d["effect_spread"] and n > 1
+            for i, e in enumerate(members):
+                direction = -base_dir if (self.d["effect_direction"] == "alternate" and i % 2 == 1) else base_dir
+                hue_offset = (360.0 * i / n) if (spread and fx.loops_hue(effect)) else 0.0
+                frame_offset = i if spread else 0
+                self._fx.append(self.hass.async_create_task(
+                    self._play(effect, [e], seed=i, fade=fade, speed=speed, direction=direction, hue_offset=hue_offset, frame_offset=frame_offset)))
         else:
-            self._fx.append(self.hass.async_create_task(self._play(effect, None, fade=fade)))
+            self._fx.append(self.hass.async_create_task(self._play(effect, None, fade=fade, speed=speed, direction=base_dir)))
 
-    async def _play(self, effect: dict, only: list[str] | None, seed: int | None = None, fade: float = 0.0) -> None:
-        player = fx.Player(effect, self.look, seed=seed, fade=fade)
+    async def _play(
+        self,
+        effect: dict,
+        only: list[str] | None,
+        seed: int | None = None,
+        fade: float = 0.0,
+        speed: float = 1.0,
+        direction: int = 1,
+        hue_offset: float = 0.0,
+        frame_offset: int = 0,
+    ) -> None:
+        player = fx.Player(effect, self.look, seed=seed, fade=fade, speed=speed, direction=direction, hue_offset=hue_offset, frame_offset=frame_offset)
         if not only or only == self.members[:1]:
             self._player = player  # its colour is remembered when the bond leaves this effect
         while True:
