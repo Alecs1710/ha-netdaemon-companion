@@ -389,17 +389,22 @@ class CompanionPanel extends HTMLElement {
     box.replaceChildren(...out);
   }
   async _checkCompanionUpdate() {
-    const upd = this._hass?.states?.["update.companion"];
-    if (!upd) { this._toast("HACS update entity (update.companion) not found."); return; }
     this._toast("Checking for Companion updates…");
-    await this._hass.callService("homeassistant", "update_entity", { entity_id: "update.companion" });
-    setTimeout(() => {
-      const now = this._hass?.states?.["update.companion"];
-      if (now?.state === "on") this._toast(`Companion ${now.attributes?.latest_version || ""} is available!`);
-      else this._toast(`Up to date (${now?.attributes?.installed_version || "latest"}).`);
-      this._refreshBanners();
-      if (this._tab === "status" && !this._editing) this._renderBody();
-    }, 2500);
+    try {
+      const res = await this.ws({ type: "companion/check_update" });
+      this._latestGithub = res.latest || null;
+      const upd = this._hass?.states?.["update.companion"];
+      const latest = res.latest || upd?.attributes?.latest_version;
+      if (latest && latest !== res.installed) {
+        this._toast(upd?.state === "on" ? `Companion ${latest} is ready to install!` : `Companion ${latest} is on GitHub (refresh HACS if Update button isn't shown yet).`);
+      } else {
+        this._toast(`Up to date (${res.installed}).`);
+      }
+    } catch (e) {
+      this._toast(`Update check failed: ${e.message || e}`);
+    }
+    this._refreshBanners();
+    if (this._tab === "status" && !this._editing) this._renderBody();
   }
   _updateAndRestart(ver) {
     this._modal(`Update Companion to ${ver}?`,
@@ -1633,20 +1638,20 @@ class CompanionPanel extends HTMLElement {
     const problems = Object.entries(st.problems || {});
     const btn = (label, onclick, disabled) => el("ha-button", { appearance: "plain", ".disabled": !!disabled, onclick }, label);
     const upd = this._hass?.states?.["update.companion"];
-    const updVer = upd?.attributes?.latest_version;
+    const updVer = this._latestGithub || upd?.attributes?.latest_version;
     const hasUpdate = upd?.state === "on";
     view.replaceChildren(
       el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Companion" })),
         rows([["Version", st.version],
-          ...(upd ? [["Latest in HACS", hasUpdate ? `${updVer} (update ready)` : (updVer || "—")]] : []),
+          ...(updVer ? [["Latest release", hasUpdate ? `${updVer} (update ready)` : updVer !== st.version ? `${updVer} (on GitHub)` : `${updVer} (up to date)`]] : []),
           ["Automations", String(st.automations)], ["Pools", String(st.pools)], ["NetDaemon folder", st.netdaemon_folder],
           ["Pending changes", st.pending?.length ? String(st.pending.length) : "none"],
           ["Last applied", dep.time ? `${fmtWhen(dep.time)} · ${dep.reason}` : "—"], ["Changed files", dep.error ? "failed: " + dep.error : dep.changed ? String(dep.changed.length) : "—"]]),
         problems.length ? el("div", { class: "card-content" }, problems.map(([id, errs]) => this._alert("warning", `${id}: ${errs.join(" ")}`))) : null,
         el("div", { class: "actions" },
           btn("Review and apply…", () => this._applyDialog(), !st.pending?.length),
-          btn("Check for update", () => this._checkCompanionUpdate(), !upd),
-          hasUpdate ? btn(`Update to ${updVer} & Restart HA`, () => this._updateAndRestart(updVer)) : null,
+          btn("Check for update", () => this._checkCompanionUpdate()),
+          hasUpdate ? btn(`Update to ${upd.attributes?.latest_version || updVer} & Restart HA`, () => this._updateAndRestart(upd.attributes?.latest_version || updVer)) : null,
           btn("Restart HA", () => this._restartHa()))),
       el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "NetDaemon" })),
         nd.found ? rows([["Add-on", nd.slug], ["State", nd.state], ["Version", nd.version], ["App folder", nd.folder + (nd.configured ? " ✓" : ` (should be ${nd.expected_folder})`)], ["App assembly", nd.assembly || "empty (source mode) ✓"]])
