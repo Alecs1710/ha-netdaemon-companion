@@ -133,6 +133,10 @@ ha-card{display:block;margin-bottom:16px}
 .item-end{flex:none;display:flex;align-items:center}
 .fab{display:inline-flex;align-items:center;gap:12px;height:56px;padding:0 20px 0 16px;border:none;border-radius:16px;background:var(--primary-color);color:var(--text-primary-color,#fff);font:inherit;font-size:14px;font-weight:500;letter-spacing:.1px;cursor:pointer;box-shadow:0 3px 5px -1px rgba(0,0,0,.2),0 6px 10px rgba(0,0,0,.14)}
 .fab:hover{filter:brightness(1.08)}
+.subnav{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 16px}
+.subnav button{border:1px solid var(--c-outline);background:var(--c-surface);color:var(--primary-text-color);border-radius:18px;padding:6px 14px;font:inherit;font-size:14px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.subnav button:hover{background:var(--c-tint)}
+.subnav button.on{background:color-mix(in srgb,var(--primary-color) 16%,transparent);color:var(--primary-color);border-color:color-mix(in srgb,var(--primary-color) 45%,transparent)}
 button.chip{border:1px solid var(--c-outline);background:transparent;cursor:pointer;font:inherit;font-size:12px;line-height:20px}
 button.chip.on{background:color-mix(in srgb,var(--primary-color) 18%,transparent);color:var(--primary-color);border-color:transparent}
 .chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
@@ -314,7 +318,13 @@ class CompanionPanel extends HTMLElement {
     if (this._editing) return fab("Save", MDI.save, () => this._save());
     if (this._tab === "automations") return fab("New automation", MDI.plus, () => this._newAutomation());
     if (this._tab === "pools") return fab("New pool", MDI.plus, () => this._newPool());
-    if (this._tab === "lights") return fab("Bond", MDI.plus, () => this._newBondDialog());
+    if (this._tab === "lights") {
+      const sub = this._lightsSub || "lights";
+      if (sub === "effects") return fab("New effect", MDI.plus, () => this._newEffect());
+      if (sub === "calibration") return fab("Calibrate", MDI.plus, () => this._openCalibration());
+      if (sub === "settings") return null;
+      return fab("Bond", MDI.plus, () => this._newBondDialog());
+    }
     return null;
   }
 
@@ -444,7 +454,10 @@ class CompanionPanel extends HTMLElement {
       el("div", { class: "item-text" }, el("div", { class: "item-head", text: head }), el("div", { class: "item-sub" }, sub)),
       end ? el("div", { class: "item-end", onclick: (e) => e.stopPropagation() }, end) : null);
   }
-  _name(id) { return this._hass.states[id]?.attributes?.friendly_name || id; }
+  _name(id) {
+    const w = id?.startsWith("light.") ? Object.values(this._hass.states).find((s) => s.attributes?.original === id) : null;
+    return String((w || this._hass.states[id])?.attributes?.friendly_name || id).trim();
+  }
   _poolOptions(exclude) { return this._pools.filter((p) => !p.broken && p.id !== exclude).map((p) => ({ value: p.id, label: p.name })); }
 
   // Human description of a target, e.g. "Living room (area), Porch light, pool Downstairs".
@@ -941,12 +954,12 @@ class CompanionPanel extends HTMLElement {
       sub: x.broken || `${x.slots.length} slot${x.slots.length === 1 ? "" : "s"}: ${x.slots.map((sl) => sl.label || sl.name).join(", ")}${x.problems?.length ? ` · ${x.problems.length} problem(s)` : ""}` }));
     view.replaceChildren(el("ha-card", {},
       el("div", { class: "card-header" }, el("h2", { text: "Pools" })),
-      el("p", { class: "intro", text: "A pool is a reusable list of entities: pick entities, devices, areas, floors, labels and other pools. It stays up to date (a new light in an area is in the pool right away), and a pool can be inside other pools. Use pools in triggers, conditions, actions and C#." }),
+      el("p", { class: "intro", text: "Reusable, live-updating entity lists for triggers, conditions, actions, and C#." }),
       items.length ? el("div", { class: "list" }, items) : el("div", { class: "empty", text: "No pools yet. Create one with “New pool”." })),
       el("ha-card", {},
         el("div", { class: "card-header" }, el("h2", { text: "Blueprints" }),
           el("ha-button", { appearance: "plain", onclick: () => this._newShape() }, el("ha-svg-icon", { slot: "start", ".path": MDI.plus }), "New blueprint")),
-        el("p", { class: "intro", text: "A blueprint is the layout of a pool: named slots like “switch: a switch” and “power: a power sensor”, or a slot that holds a pool made from another blueprint. “New pool” makes a pool that fills those slots (from one device or several). A pool that requires the same type and holds pools of one blueprint lets an automation run for each of them." }),
+        el("p", { class: "intro", text: "Named-slot templates for pools (e.g. switch + power sensor) that automations can run for each." }),
         shapeItems.length ? el("div", { class: "list" }, shapeItems) : el("div", { class: "empty", text: "No blueprints yet." })));
   }
   _newPoolFrom(shape) { this._editing = { kind: "pool", originalId: null, problems: [], item: { name: "", id: "", include: [], exclude: [], shape: shape.id, slots: {} } }; this._render(); }
@@ -1116,31 +1129,72 @@ class CompanionPanel extends HTMLElement {
   async _lightsPage(view) {
     const info = await this.ws({ type: "companion/lights" });
     this._lightsInfo = info;
-    const bonds = info.bonds.map((b) => this._item({ icon: MDI.bond, head: b.name, onclick: () => this._open("bond", b.id),
-      sub: `${b.members.length} ${b.kind === "light" ? "lights" : `${b.kind} entities`} · ${BOND_MODES.find(([m]) => m === b.settings.mode)?.[1].split(":")[0]}${b.kind === "light" ? ` · calibration ${b.settings.calibration}` : ""} · ${this._bondLookText(b)}` }));
-    const effects = info.effects.map((e) => this._item({ icon: MDI.effect, head: e.name, onclick: () => this._open("effect", e.id),
-      sub: `${e.frames.length} frame${e.frames.length === 1 ? "" : "s"} · ${e.order === "sequence" ? "in order" : "at random"} · speed ${e.speed}×${e.smooth ? " · smooth" : ""}` }));
-    const pairs = info.pairs.map((p) => this._item({ icon: MDI.calibrate, head: `${this._name(p.a)} ↔ ${this._name(p.b)}`, onclick: () => this._openCalibration(p.a, p.b),
-      sub: [p.color && `${p.color} colour point${p.color === 1 ? "" : "s"}`, p.white && `${p.white} white`, p.bright && `${p.bright} brightness`].filter(Boolean).join(" · ") || "no points" }));
-    const settings = this._form([
-      { name: "pace", label: "Pace (seconds)", helper: "Companion sends at most one command per light this often; newer ones replace waiting ones. Raise it if lights lag or the network floods.", selector: { number: { mode: "slider", min: 0.1, max: 3, step: 0.1 } } },
-      { name: "hide_originals", label: "Hide the original lights", helper: "Every light has a Companion light next to it (same device, with effects and bonds). Hide the originals so dashboards and voice use those.", selector: { boolean: {} } },
-      { name: "original_suffix", label: "Original light suffix", helper: "Added to the original lights so you can tell them apart from their Companion lights (for example “(base)”). Leave empty for no suffix.", selector: { text: {} } },
-      { name: "bond_keep", label: "When bonding, the bond keeps", required: true, helper: "Joining a bond: “the newest” is the light joining, “the group” is the bond. Bonding two lights: the newest is the one you pick, the group is the one you started from.", selector: { select: { mode: "dropdown", options: KEEP_RULES.map(([value, label]) => ({ value, label })) } } },
-      { name: "bond_mode", label: "New bonds: how they follow", required: true, selector: { select: { mode: "dropdown", options: BOND_MODES.map(([value, label]) => ({ value, label })) } } },
-      { name: "bond_calibration", label: "New bonds: calibration", required: true, selector: { select: { mode: "dropdown", options: CALIBRATIONS.map(([value, label]) => ({ value, label })) } } },
-      { name: "bond_manual", label: "New bonds: when one is changed by hand", required: true, selector: { select: { mode: "dropdown", options: BOND_MANUAL.map(([value, label]) => ({ value, label })) } } },
-    ], { ...info.settings }, async (v) => { settings.data = v; this._lightsInfo.settings = v; await this.ws({ type: "companion/lights/settings", settings: v }); });
+    const sub = this._lightsSub || "lights";
+    const subTabs = [
+      ["lights", `Lights & Bonds${info.bonds.length ? ` (${info.bonds.length})` : ""}`],
+      ["effects", `Effects (${info.effects.length})`],
+      ["calibration", `Calibration (${info.pairs.length})`],
+      ["settings", "Settings"],
+    ];
+    const nav = el("div", { class: "subnav" }, ...subTabs.map(([id, label]) =>
+      el("button", { class: sub === id ? "on" : "", onclick: () => { this._lightsSub = id; this._render(); } }, label)));
     const card = (title, intro, items, empty, button) => el("ha-card", {},
       el("div", { class: "card-header" }, el("h2", { text: title }), button || null),
-      el("p", { class: "intro", text: intro }),
+      intro ? el("p", { class: "intro", text: intro }) : null,
       items.length ? el("div", { class: "list" }, items) : el("div", { class: "empty", text: empty }));
     const btn = (label, onclick) => el("ha-button", { appearance: "plain", onclick }, el("ha-svg-icon", { slot: "start", ".path": MDI.plus }), label);
-    view.replaceChildren(...this._questionAlerts(info.bonds),
-      card("Bonds", "Bonded entities change together: change one and the others follow, all at once, as a wave or at random moments. Bonds have no names: bond a light with another (here or with the Companion bond feature on any light card) and they are bonded; bond it with a bonded light and it joins; one left alone is no longer bonded. Leaving puts a light back the way it was.", bonds, "Nothing is bonded.", btn("Bond", () => this._newBondDialog())),
-      card("Effects", "Effects are files you can edit: frames of colour, white or brightness with times, played in order or at random, at any speed. Choose one on any Companion light (or a bonded one: the whole bond plays it).", effects, "No effects.", btn("New effect", () => this._newEffect())),
-      card("Calibration", "Bulbs show the same values differently. Match two lights by eye and Companion learns how to make them look alike; a bond uses it for its members, and lights calibrated through another one are matched too.", pairs, "No lights calibrated yet.", btn("Calibrate two lights", () => this._openCalibration())),
-      el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Settings" })), el("div", { class: "card-content" }, settings)));
+
+    const cards = [];
+    if (sub === "lights") {
+      const bonds = info.bonds.map((b) => this._item({ icon: MDI.bond, head: b.name, onclick: () => this._open("bond", b.id),
+        sub: `${b.members.length} ${b.kind === "light" ? "lights" : `${b.kind} entities`} · ${BOND_MODES.find(([m]) => m === b.settings.mode)?.[1].split(":")[0]}${b.kind === "light" ? ` · calibration ${b.settings.calibration}` : ""} · ${this._bondLookText(b)}` }));
+      const lights = (info.lights || []).map((l) => {
+        const cid = l.companion || l.entity_id;
+        const st = this._hass.states[cid] || this._hass.states[l.entity_id];
+        const bonded = st?.attributes?.bonded_with?.length;
+        const mode = this._modeText(l.entity_id);
+        const stateText = st?.state === "unavailable" ? "unavailable" : mode;
+        return this._item({
+          icon: MDI.bulb,
+          head: this._name(l.entity_id),
+          sub: `${stateText}${bonded ? ` · bonded (${st.attributes.bond_mode || "mirror"})` : ""}`,
+          onclick: () => this._moreInfo(cid),
+          end: bonded ? el("span", { class: "chip dry", text: "Bonded" }) : null,
+        });
+      });
+      cards.push(
+        card("Bonds", "Entities that change together in sync, wave, or random order.", bonds, "Nothing is bonded yet.", btn("Bond", () => this._newBondDialog())),
+        card("Companion lights", "Click any light to control its brightness, colour, or mode.", lights, "No lights found yet."));
+    } else if (sub === "effects") {
+      const effects = info.effects.map((e) => this._item({ icon: MDI.effect, head: e.name, onclick: () => this._open("effect", e.id),
+        sub: `${e.frames.length} frame${e.frames.length === 1 ? "" : "s"} · ${e.order === "sequence" ? "in order" : "at random"} · speed ${e.speed}×${e.smooth ? " · smooth" : ""}` }));
+      cards.push(card("Effects", "Editable light effects available on every Companion light and bond.", effects, "No effects.", btn("New effect", () => this._newEffect())));
+    } else if (sub === "calibration") {
+      const pairs = info.pairs.map((p) => this._item({ icon: MDI.calibrate, head: `${this._name(p.a)} ↔ ${this._name(p.b)}`, onclick: () => this._openCalibration(p.a, p.b),
+        sub: [p.color && `${p.color} colour point${p.color === 1 ? "" : "s"}`, p.white && `${p.white} white`, p.bright && `${p.bright} brightness`].filter(Boolean).join(" · ") || "no points" }));
+      cards.push(card("Calibration", "Match two bulbs by eye so bonds render colours and brightness alike.", pairs, "No lights calibrated yet.", btn("Calibrate two lights", () => this._openCalibration())));
+    } else if (sub === "settings") {
+      const saveSettings = async (v) => {
+        const merged = { ...this._lightsInfo.settings, ...v };
+        this._lightsInfo.settings = merged;
+        await this.ws({ type: "companion/lights/settings", settings: merged });
+      };
+      const lightSettings = this._form([
+        { name: "pace", label: "Pace (seconds)", helper: "At most one command per light this often; newer commands replace waiting ones.", selector: { number: { mode: "slider", min: 0.1, max: 3, step: 0.1 } } },
+        { name: "hide_originals", label: "Hide the original lights", helper: "Hide originals so dashboards and voice use Companion lights.", selector: { boolean: {} } },
+        { name: "original_suffix", label: "Original light suffix", helper: "Added to original lights so you can tell them apart (for example “(base)”). Leave empty for none.", selector: { text: {} } },
+      ], { ...info.settings }, async (v) => { lightSettings.data = v; await saveSettings(v); });
+      const bondSettings = this._form([
+        { name: "bond_keep", label: "When bonding, the bond keeps", required: true, helper: "Joining a bond: “the newest” is the light joining, “the group” is the bond.", selector: { select: { mode: "dropdown", options: KEEP_RULES.map(([value, label]) => ({ value, label })) } } },
+        { name: "bond_mode", label: "New bonds: how they follow", required: true, selector: { select: { mode: "dropdown", options: BOND_MODES.map(([value, label]) => ({ value, label })) } } },
+        { name: "bond_calibration", label: "New bonds: calibration", required: true, selector: { select: { mode: "dropdown", options: CALIBRATIONS.map(([value, label]) => ({ value, label })) } } },
+        { name: "bond_manual", label: "New bonds: when one is changed by hand", required: true, selector: { select: { mode: "dropdown", options: BOND_MANUAL.map(([value, label]) => ({ value, label })) } } },
+      ], { ...info.settings }, async (v) => { bondSettings.data = v; await saveSettings(v); });
+      cards.push(
+        el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Lights & Identity" })), el("div", { class: "card-content" }, lightSettings)),
+        el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Bonding Defaults" })), el("div", { class: "card-content" }, bondSettings)));
+    }
+    view.replaceChildren(...this._questionAlerts(info.bonds), nav, ...cards);
   }
 
   // What a light (or its bond) is doing, from its Companion light: its effect, "on, no effect" or "off".

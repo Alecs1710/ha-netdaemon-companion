@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.6
+
+- **Integrated Lights UI:** organized **Lights** into **Lights & Bonds** (with a live list of your Companion lights you can click to control), **Effects**, **Calibration**, and grouped **Settings** (**Lights & Identity** and **Bonding Defaults**), with concise descriptions across **Lights** and **Pools**.
+- **Clean light names everywhere:** the panel and the **Companion bond** tile feature now show each light's clean Companion name instead of its `(base)` original name.
+- **Timezone-safe runtime test:** fixed `Time_trigger_fires_daily_and_interval_repeats` so `.NET` tests pass in any local timezone.
+
 ## 3.0.5
 
 - **Cycle modes from Home Assistant:** added the `companion.cycle_mode` action to step forward or backward through a light's modes (`None`, Companion effects, and optionally native bulb effects, or a custom `modes` list) from automations, switches, or dashboard tap actions.

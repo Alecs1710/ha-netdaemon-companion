@@ -227,7 +227,8 @@ public class RuntimeTests
     [Fact]
     public void Time_trigger_fires_daily_and_interval_repeats()
     {
-        using var daily = Build(t => t.Time(12, 30));
+        var at = _clock.Now.ToLocalTime().AddMinutes(30);
+        using var daily = Build(t => t.Time(at.Hour, at.Minute));
         Advance(TimeSpan.FromMinutes(29));
         Assert.Empty(_home.Calls);
         Advance(TimeSpan.FromMinutes(1));
