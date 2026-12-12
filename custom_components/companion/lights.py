@@ -158,7 +158,8 @@ class Driver:
         self.effect = effect_id
         self.resume = None
         self.effect_base = dict(base)
-        self._fx = self.hass.async_create_task(self._play(effect, base, fx.FADE if changing else 0.0))
+        # A background task: an effect plays forever, so Home Assistant's start-up must not wait for it.
+        self._fx = self.hass.async_create_background_task(self._play(effect, base, fx.FADE if changing else 0.0), f"companion effect {self.entity_id}")
         self.hub.changed()
         return True
 
@@ -205,6 +206,7 @@ class Driver:
             t = max(t, self.hub.pace)
             tr = round(min(transition * 1.05, t + 0.15), 2) if transition else None
             self.send(look, tr)
+            self.hub.frame_shown(self.entity_id)
             next_at += t
             wait = next_at - time.monotonic()
             if wait > 0:
@@ -231,6 +233,13 @@ class LightHub:
         self.wrappers: dict[str, Any] = {}  # real light -> its Companion light
         self.ensure_wrapper: Callable[[str], None] | None = None
         self.is_bonded: Callable[[str], bool] = lambda _e: False  # set by the bonds (they run their own effects)
+
+    def frame_shown(self, entity_id: str) -> None:
+        """An effect frame went out: the Companion light shows the colour it is fading to. Many bulbs (Matter ones
+        especially) report nothing while they fade, so their own state would stay on an old colour."""
+        w = self.wrappers.get(entity_id)
+        if w is not None and w.hass is not None:
+            w.async_write_ha_state()
 
     @property
     def pace(self) -> float:

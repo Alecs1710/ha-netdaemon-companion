@@ -328,6 +328,7 @@ class Bond:
         self._pending: dict[str, Callable] = {}
         self._propagation: asyncio.Task | None = None
         self._fx: list[asyncio.Task] = []
+        self.frames: dict[str, dict] = {}  # the effect frame each member was sent last, in the bond's terms
         self._later: list[asyncio.TimerHandle] = []  # effect frames waiting for their delay (wave, random)
         self._applies: collections.deque = collections.deque(maxlen=LOOP_LIMIT)
         self._apply_paused_until = 0.0
@@ -373,6 +374,9 @@ class Bond:
         if entity_id in self.hub.calibrating:
             return
         self.hub.driver(entity_id).send(self.transform.to_member(look, entity_id), transition)
+        if self._fx:
+            self.frames[entity_id] = look  # in the bond's terms, so bonded lights show the same colour
+            self.hub.frame_shown(entity_id)
 
     def _spread(self, look: dict, targets: list[str], transition: float | None = None) -> None:
         """Send a look to members in the bond's mode (all at once, as a wave, or at random)."""
@@ -448,6 +452,7 @@ class Bond:
         for t in self._fx:
             t.cancel()
         self._fx = []
+        self.frames = {}
         for h in self._later:
             h.cancel()
         self._later = []
@@ -470,10 +475,13 @@ class Bond:
                 direction = -base_dir if (self.d["effect_direction"] == "alternate" and i % 2 == 1) else base_dir
                 hue_offset = (360.0 * i / n) if (spread and fx.loops_hue(effect)) else 0.0
                 frame_offset = i if spread else 0
-                self._fx.append(self.hass.async_create_task(
-                    self._play(effect, [e], seed=i, fade=fade, speed=speed, direction=direction, hue_offset=hue_offset, frame_offset=frame_offset)))
+                self._fx.append(self.hass.async_create_background_task(
+                    self._play(effect, [e], seed=i, fade=fade, speed=speed, direction=direction, hue_offset=hue_offset, frame_offset=frame_offset),
+                    f"companion bond effect {self.id} {e}"))
         else:
-            self._fx.append(self.hass.async_create_task(self._play(effect, None, fade=fade, speed=speed, direction=base_dir)))
+            # Background tasks: an effect plays forever, so Home Assistant's start-up must not wait for it.
+            self._fx.append(self.hass.async_create_background_task(
+                self._play(effect, None, fade=fade, speed=speed, direction=base_dir), f"companion bond effect {self.id}"))
 
     async def _play(
         self,

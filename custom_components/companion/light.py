@@ -205,6 +205,17 @@ class CompanionLight(LightEntity):
             return int(d.effect_base["brightness"])
         return self._a.get("brightness")
 
+    def _frame(self) -> dict:
+        """While an effect plays: the colour Companion sent last (what the bulb is fading to). Many bulbs report
+        nothing while they fade, and bonded lights then all show the bond's colour, not each bulb's calibrated one."""
+        b = self._bond
+        if b is not None:
+            return fx.color_of(b.frames.get(self.original) or {}) if b.effect and b._fx else {}
+        d = self._hub.drivers.get(self.original)
+        if d is not None and d.effect and d._player is not None:
+            return fx.color_of(d._player.last)
+        return {}
+
     @property
     def supported_color_modes(self) -> set[ColorMode]:
         modes = set()
@@ -217,6 +228,11 @@ class CompanionLight(LightEntity):
 
     @property
     def color_mode(self) -> ColorMode:
+        frame, modes = self._frame(), self.supported_color_modes
+        if frame.get("hs_color") and ColorMode.HS in modes:
+            return ColorMode.HS
+        if frame.get("color_temp_kelvin") and ColorMode.COLOR_TEMP in modes:
+            return ColorMode.COLOR_TEMP
         m = self._a.get("color_mode")
         try:
             mode = ColorMode(m) if m else None
@@ -227,7 +243,7 @@ class CompanionLight(LightEntity):
 
     @property
     def hs_color(self):
-        v = self._a.get("hs_color")
+        v = self._frame().get("hs_color") or self._a.get("hs_color")
         return tuple(v) if v else None
 
     @property
@@ -252,7 +268,7 @@ class CompanionLight(LightEntity):
 
     @property
     def color_temp_kelvin(self) -> int | None:
-        return self._a.get("color_temp_kelvin")
+        return self._frame().get("color_temp_kelvin") or self._a.get("color_temp_kelvin")
 
     @property
     def min_color_temp_kelvin(self) -> int:
