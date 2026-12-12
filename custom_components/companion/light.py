@@ -65,6 +65,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
 
     c.lights.ensure_wrapper = lambda entity_id: add([entity_id])
     entry.async_on_unload(lambda: setattr(c.lights, "ensure_wrapper", None))
+    reg = er.async_get(hass)
+    for e in list(reg.entities.values()):
+        if e.platform == DOMAIN and e.domain == "light" and e.unique_id.startswith("light_"):
+            orig = e.unique_id[6:]
+            if reg.async_get(orig) is None:
+                reg.async_remove(e.entity_id)
     add(_originals(hass))
 
     @callback
