@@ -40,7 +40,7 @@ class KillSwitch(SwitchEntity, RestoreEntity):
         self._attr_name = name
         self._attr_icon = "mdi:robot" if automation_id else "mdi:robot-off-outline"
         self._attr_is_on = default_on
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, "companion")}, name="Companion", manufacturer="Companion")
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, "companion")}, name="Companion", manufacturer="Companion", model="Automations & Kill Switches")
 
     async def async_added_to_hass(self) -> None:
         last = await self.async_get_last_state()
