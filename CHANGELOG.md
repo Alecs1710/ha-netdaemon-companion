@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.16
+
+- **Colours in sync on dashboards while an effect plays:** Companion lights show the colour Companion sent last (what the bulb is fading to). Many bulbs, Matter ones especially, report nothing while they fade, so their tiles stayed on an old colour; bonded lights now all show the bond's colour.
+- **Faster start-up:** running effects no longer hold up Home Assistant's start-up.
+- Device clean-up uses the newer device registry field (the old one stops working in Home Assistant 2027.10).
+
 ## 3.0.15
 
 - **Removed the built-in updater** added in 3.0.11 and 3.0.14: the Check for update, Update & Restart HA and Restart HA buttons, the update banner and the GitHub release check. Update Companion from HACS and restart from Home Assistant's own Settings, as before.

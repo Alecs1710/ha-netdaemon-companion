@@ -43,6 +43,13 @@ class EffectTests(unittest.TestCase):
         p_off = fx.Player(breathe, {"brightness": 100}, frame_offset=1)
         self.assertEqual((100, 15), (p_off.next()[0]["brightness"], p_off.next()[0]["brightness"]))
 
+    def test_player_remembers_the_frame_it_played_last(self):
+        p = fx.Player(self.built_in("colorloop"), {"hs_color": [0, 100], "brightness": 255})
+        self.assertEqual({}, p.last)
+        look = p.next()[0]
+        self.assertEqual(look, p.last)
+        self.assertEqual({"hs_color": look["hs_color"]}, fx.color_of(p.last))
+
     def test_breathe_keeps_the_lights_colour_and_alternates(self):
         p = fx.Player(self.built_in("breathe"), {"brightness": 100, "color_temp_kelvin": 3000})
         a, b = p.next()[0], p.next()[0]

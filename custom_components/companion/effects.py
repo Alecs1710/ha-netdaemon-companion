@@ -133,6 +133,7 @@ class Player:
         self.direction = -1 if direction < 0 else 1
         self.i = frame_offset - self.direction
         self.hue = (float((self.base.get("hs_color") or [0, 100])[0]) + hue_offset) % 360
+        self.last: dict = {}  # the look of the frame played last (what the light is fading to)
 
     def _pick(self, v, lo, hi):
         r = _range(v, lo, hi)
@@ -168,6 +169,7 @@ class Player:
         transition = t if self.fx["smooth"] else 0.0
         if self.fade:
             t, transition, self.fade = max(t, self.fade), max(transition, self.fade), 0.0
+        self.last = look
         return look, t, transition
 
     def color_now(self) -> dict:

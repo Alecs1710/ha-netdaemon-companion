@@ -127,7 +127,7 @@ class StoreTests(unittest.TestCase):
         self.assertIsNone(result.error)
         self.assertTrue((self.store.runtime / "Companion" / "Runtime" / "CompanionAutomation.cs").exists())
         self.assertEqual(["Code.cs"], sorted(p.name for p in self.store.generated.iterdir()))
-        model = json.loads(self.store.model_file.read_text())
+        model = json.loads(self.store.model_file.read_text(encoding="utf-8"))
         # Both are there: whether one runs is up to its kill switch.
         self.assertEqual(["disabled_one", "lights_off_at_night"], [a["id"] for a in model["automations"]])
         self.assertEqual(["living_lights"], [p["id"] for p in model["pools"]])
@@ -189,7 +189,7 @@ class StoreTests(unittest.TestCase):
                       self.store.save("automation", {**auto, "id": "bad", "for_each": None})[0])
         self.assertIn("Charge until full", self.store.pool_users("chargers"))
         self.store.deploy("apply")
-        model = json.loads(self.store.model_file.read_text())
+        model = json.loads(self.store.model_file.read_text(encoding="utf-8"))
         runs = {a["id"]: a for a in model["automations"]}
         self.assertEqual({"charge__laptop", "charge__phone"}, set(runs))
         self.assertEqual("Charge until full · Laptop plug", runs["charge__laptop"]["name"])
