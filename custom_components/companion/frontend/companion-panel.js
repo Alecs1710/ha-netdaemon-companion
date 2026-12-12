@@ -381,7 +381,49 @@ class CompanionPanel extends HTMLElement {
       try { out.push(...this._questionAlerts((await this.ws({ type: "companion/lights" })).bonds)); } catch { /* no bonds */ }
     }
     if (log?.compile_error && !restarting) out.push(el("ha-alert", { "alert-type": "error", title: "NetDaemon could not compile your automations, so none of them run" }, "Usually a C# block has a mistake:", el("pre", { class: "code", text: log.compile_error })));
+    const upd = this._hass?.states?.["update.companion"];
+    if (upd?.state === "on") {
+      const ver = upd.attributes?.latest_version || "new version";
+      out.push(this._alert("info", `Companion ${ver} is available.`, [`Update to ${ver} & Restart HA`, () => this._updateAndRestart(ver)]));
+    }
     box.replaceChildren(...out);
+  }
+  async _checkCompanionUpdate() {
+    const upd = this._hass?.states?.["update.companion"];
+    if (!upd) { this._toast("HACS update entity (update.companion) not found."); return; }
+    this._toast("Checking for Companion updates…");
+    await this._hass.callService("homeassistant", "update_entity", { entity_id: "update.companion" });
+    setTimeout(() => {
+      const now = this._hass?.states?.["update.companion"];
+      if (now?.state === "on") this._toast(`Companion ${now.attributes?.latest_version || ""} is available!`);
+      else this._toast(`Up to date (${now?.attributes?.installed_version || "latest"}).`);
+      this._refreshBanners();
+      if (this._tab === "status" && !this._editing) this._renderBody();
+    }, 2500);
+  }
+  _updateAndRestart(ver) {
+    this._modal(`Update Companion to ${ver}?`,
+      el("p", { text: "HACS will download the new release and Home Assistant will restart." }),
+      el("div", { class: "buttons" },
+        el("ha-button", { appearance: "plain", onclick: () => this._closeModal() }, "Cancel"),
+        el("ha-button", { onclick: async () => {
+          this._closeModal();
+          this._toast(`Installing Companion ${ver}…`);
+          await this._hass.callService("update", "install", { entity_id: "update.companion" });
+          this._toast("Restarting Home Assistant…");
+          await this._hass.callService("homeassistant", "restart", {});
+        } }, "Update & Restart")));
+  }
+  _restartHa() {
+    this._modal("Restart Home Assistant?",
+      el("p", { text: "Home Assistant will restart (all integrations and automations pause briefly)." }),
+      el("div", { class: "buttons" },
+        el("ha-button", { appearance: "plain", onclick: () => this._closeModal() }, "Cancel"),
+        el("ha-button", { onclick: async () => {
+          this._closeModal();
+          this._toast("Restarting Home Assistant…");
+          await this._hass.callService("homeassistant", "restart", {});
+        } }, "Restart")));
   }
   async _ndAction(action, confirmed = false) {
     if (!confirmed && action !== "start") {
@@ -1590,13 +1632,22 @@ class CompanionPanel extends HTMLElement {
     };
     const problems = Object.entries(st.problems || {});
     const btn = (label, onclick, disabled) => el("ha-button", { appearance: "plain", ".disabled": !!disabled, onclick }, label);
+    const upd = this._hass?.states?.["update.companion"];
+    const updVer = upd?.attributes?.latest_version;
+    const hasUpdate = upd?.state === "on";
     view.replaceChildren(
       el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Companion" })),
-        rows([["Version", st.version], ["Automations", String(st.automations)], ["Pools", String(st.pools)], ["NetDaemon folder", st.netdaemon_folder],
+        rows([["Version", st.version],
+          ...(upd ? [["Latest in HACS", hasUpdate ? `${updVer} (update ready)` : (updVer || "—")]] : []),
+          ["Automations", String(st.automations)], ["Pools", String(st.pools)], ["NetDaemon folder", st.netdaemon_folder],
           ["Pending changes", st.pending?.length ? String(st.pending.length) : "none"],
           ["Last applied", dep.time ? `${fmtWhen(dep.time)} · ${dep.reason}` : "—"], ["Changed files", dep.error ? "failed: " + dep.error : dep.changed ? String(dep.changed.length) : "—"]]),
         problems.length ? el("div", { class: "card-content" }, problems.map(([id, errs]) => this._alert("warning", `${id}: ${errs.join(" ")}`))) : null,
-        el("div", { class: "actions" }, btn("Review and apply…", () => this._applyDialog(), !st.pending?.length))),
+        el("div", { class: "actions" },
+          btn("Review and apply…", () => this._applyDialog(), !st.pending?.length),
+          btn("Check for update", () => this._checkCompanionUpdate(), !upd),
+          hasUpdate ? btn(`Update to ${updVer} & Restart HA`, () => this._updateAndRestart(updVer)) : null,
+          btn("Restart HA", () => this._restartHa()))),
       el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "NetDaemon" })),
         nd.found ? rows([["Add-on", nd.slug], ["State", nd.state], ["Version", nd.version], ["App folder", nd.folder + (nd.configured ? " ✓" : ` (should be ${nd.expected_folder})`)], ["App assembly", nd.assembly || "empty (source mode) ✓"]])
           : el("p", { class: "intro", text: nd.message || "The NetDaemon V6 add-on is not installed." }),
