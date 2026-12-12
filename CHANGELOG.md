@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.11
+
+- **One-click Update & Restart in Companion:** **Status** now has **Check for update**, **Update & Restart HA**, and **Restart HA** buttons (plus a top banner whenever a new HACS release is ready), so you don't need to jump between HACS, Updates, and Developer Tools.
+
 ## 3.0.10
 
 - **Smoother effects, much less traffic:**
