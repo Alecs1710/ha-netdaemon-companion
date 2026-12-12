@@ -113,6 +113,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
                 add([entity_id])
 
     entry.async_on_unload(hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, registry_changed))
+
+    @callback
+    def device_changed(event: Event) -> None:
+        if event.data.get("action") != "update":
+            return
+        device_id = event.data.get("device_id")
+        if not device_id:
+            return
+        reg = er.async_get(hass)
+        dev = dr.async_get(hass).async_get(device_id)
+        for orig, w in list(c.lights.wrappers.items()):
+            e = reg.async_get(orig)
+            if (e is not None and e.device_id == device_id) or (w.device_entry is not None and w.device_entry.id == device_id):
+                if dev is not None:
+                    w.device_entry = dev
+                c.lights.apply_original_names([orig])
+                if w.hass:
+                    w.async_write_ha_state()
+
+    entry.async_on_unload(hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, device_changed))
     # Lights that only show up after Companion started (slow integrations).
     @callback
     def started(_event: Event) -> None:
