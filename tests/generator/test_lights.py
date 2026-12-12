@@ -32,6 +32,17 @@ class EffectTests(unittest.TestCase):
         self.assertEqual([10.0, 30.0, 50.0], hues)
         self.assertEqual(1.0, p.next()[1])
 
+    def test_player_supports_reverse_direction_hue_offset_frame_offset_and_speed(self):
+        loop = self.built_in("colorloop")
+        p_rev = fx.Player(loop, {"hs_color": [10, 80]}, direction=-1, speed=2.0, hue_offset=180)
+        hues = [p_rev.next()[0]["hs_color"][0] for _ in range(3)]
+        self.assertEqual([170.0, 150.0, 130.0], hues)
+        self.assertEqual(1.0, p_rev.next()[1])
+
+        breathe = self.built_in("breathe")
+        p_off = fx.Player(breathe, {"brightness": 100}, frame_offset=1)
+        self.assertEqual((100, 15), (p_off.next()[0]["brightness"], p_off.next()[0]["brightness"]))
+
     def test_breathe_keeps_the_lights_colour_and_alternates(self):
         p = fx.Player(self.built_in("breathe"), {"brightness": 100, "color_temp_kelvin": 3000})
         a, b = p.next()[0], p.next()[0]

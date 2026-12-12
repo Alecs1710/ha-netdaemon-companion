@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.9
+
+- **Independent mode actually spreads & alternates:** in `independent` bond mode, `Color loop` and sequence effects stagger across lights by default instead of mirroring identically, and bonds support **Forward**, **Reverse**, or **Alternate** (opposite per light) direction.
+- **Per-light speed & direction (inherited when bonded):** configure effect **speed** and **direction** per light (in **Lights & Bonds** or with `companion.effect_settings`); when a light is bonded and kept, the bond inherits its speed and direction and applies them to all members.
+
 ## 3.0.8
 
 - **Clean up empty Companion devices:** removes leftover `Companion` service/device entries with no entities from earlier versions.

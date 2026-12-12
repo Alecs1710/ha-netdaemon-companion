@@ -176,7 +176,7 @@ def _register_commands(hass: HomeAssistant) -> None:
         ws_export, ws_import, ws_preview, ws_traces, ws_traces_clear, ws_manifest, ws_pending, ws_apply, ws_command,
         ws_lights, ws_bond_create, ws_bond_leave, ws_bond_settings, ws_bond_answer,
         ws_effect_save, ws_effect_delete, ws_effect_try, ws_calibration_show, ws_calibration_save, ws_calibration_pair, ws_calibration_done,
-        ws_light_settings,
+        ws_light_settings, ws_light_effect_settings,
         ws_versions, ws_version, ws_discard, ws_live,
     ):
         websocket_api.async_register_command(hass, command)
@@ -250,9 +250,41 @@ def _register_services(hass: HomeAssistant) -> None:
                 nxt = pool[0] if direction == 1 else pool[-1]
             await w.async_turn_on(effect=nxt)
 
+    async def effect_settings(call):
+        c = _companion(hass)
+        seen_bonds: set[str] = set()
+        for real in _originals(hass, call.data["entity_id"]):
+            b = c.bonds.bond_of(real)
+            if b is not None:
+                if b.id in seen_bonds:
+                    continue
+                seen_bonds.add(b.id)
+                change: dict = {}
+                if "speed" in call.data:
+                    change["effect_speed"] = call.data["speed"]
+                if "direction" in call.data:
+                    change["effect_direction"] = call.data["direction"]
+                if "spread" in call.data:
+                    change["effect_spread"] = call.data["spread"]
+                if change:
+                    await c.bonds.set_settings(b.id, change)
+            else:
+                direction = call.data.get("direction")
+                c.lights.set_light_effect_settings(
+                    real,
+                    speed=call.data.get("speed"),
+                    direction=direction if direction in ("forward", "reverse") else None,
+                )
+
     hass.services.async_register(DOMAIN, "bond", bond, vol.Schema({vol.Required("entity_id"): entities, vol.Optional("keep"): cv.entity_id, vol.Optional("start"): cv.entity_id, **settings}))
     hass.services.async_register(DOMAIN, "unbond", unbond, vol.Schema({vol.Required("entity_id"): entities, vol.Optional("restore", default=True): bool}))
     hass.services.async_register(DOMAIN, "bond_settings", bond_settings, vol.Schema({vol.Required("entity_id"): entities, **settings}))
+    hass.services.async_register(DOMAIN, "effect_settings", effect_settings, vol.Schema({
+        vol.Required("entity_id"): entities,
+        vol.Optional("speed"): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=10.0)),
+        vol.Optional("direction"): vol.In(["forward", "reverse", "alternate"]),
+        vol.Optional("spread"): bool,
+    }))
     hass.services.async_register(DOMAIN, "cycle_mode", cycle_mode, vol.Schema({
         vol.Required("entity_id"): entities,
         vol.Optional("direction", default="next"): vol.In(["next", "previous"]),
@@ -485,8 +517,16 @@ def _lights_info(hass) -> dict:
         "effects": sorted(hub.effects.values(), key=lambda e: e["name"].lower()),
         "pairs": [{"a": p["a"], "b": p["b"], "color": len(p.get("color") or []), "bright": len(p.get("bright") or []), "white": len(p.get("white") or [])} for p in hub.pairs],
         "settings": hub.settings,
-        "lights": [{"entity_id": real, "companion": w.entity_id, "effect": hub.drivers[real].effect if real in hub.drivers else None}
-                   for real, w in sorted(hub.wrappers.items())],
+        "lights": [
+            {
+                "entity_id": real,
+                "companion": w.entity_id,
+                "effect": hub.drivers[real].effect if real in hub.drivers else None,
+                "speed": hub.drivers[real].effect_speed if real in hub.drivers else 1.0,
+                "direction": hub.drivers[real].effect_direction if real in hub.drivers else "forward",
+            }
+            for real, w in sorted(hub.wrappers.items())
+        ],
     }
 
 
@@ -612,6 +652,19 @@ async def ws_calibration_done(hass, connection, msg):
 @websocket_api.async_response
 async def ws_light_settings(hass, connection, msg):
     await _companion(hass).lights.set_settings(msg["settings"])
+    connection.send_result(msg["id"], _lights_info(hass))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "companion/lights/effect_settings",
+    vol.Required("entity_id"): str,
+    vol.Optional("speed"): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=10.0)),
+    vol.Optional("direction"): vol.In(["forward", "reverse"]),
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_light_effect_settings(hass, connection, msg):
+    _companion(hass).lights.set_light_effect_settings(msg["entity_id"], msg.get("speed"), msg.get("direction"))
     connection.send_result(msg["id"], _lights_info(hass))
 
 

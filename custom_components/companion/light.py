@@ -264,6 +264,13 @@ class CompanionLight(LightEntity):
             out["bond_id"] = b.id
             out["bonded_with"] = [m for m in b.members if m != self.original]
             out["bond_mode"] = b.d["mode"]
+            out["effect_speed"] = b.d["effect_speed"]
+            out["effect_direction"] = b.d["effect_direction"]
+            out["effect_spread"] = b.d["effect_spread"]
+        else:
+            d = self._hub.driver(self.original)
+            out["effect_speed"] = d.effect_speed
+            out["effect_direction"] = d.effect_direction
         return out
 
     async def async_added_to_hass(self) -> None:

@@ -114,13 +114,25 @@ def validate_effect(d: dict) -> list[str]:
 class Player:
     """Plays an effect: next() gives (look change, seconds until the next frame, transition)."""
 
-    def __init__(self, effect: dict, base: dict, seed: int | None = None, fade: float = 0.0) -> None:
+    def __init__(
+        self,
+        effect: dict,
+        base: dict,
+        seed: int | None = None,
+        fade: float = 0.0,
+        speed: float = 1.0,
+        direction: int = 1,
+        hue_offset: float = 0.0,
+        frame_offset: int = 0,
+    ) -> None:
         self.fade = fade  # the first frame fades at least this long (from the mode before)
         self.fx = effect
         self.base = dict(base or {})
         self.rng = random.Random(seed)
-        self.i = -1
-        self.hue = float((self.base.get("hs_color") or [0, 100])[0])
+        self.speed = max(0.1, min(10.0, float(speed or 1.0)))
+        self.direction = -1 if direction < 0 else 1
+        self.i = frame_offset - self.direction
+        self.hue = (float((self.base.get("hs_color") or [0, 100])[0]) + hue_offset) % 360
 
     def _pick(self, v, lo, hi):
         r = _range(v, lo, hi)
@@ -128,7 +140,7 @@ class Player:
 
     def next(self) -> tuple[dict, float, float]:
         frames = self.fx["frames"]
-        self.i = (self.i + 1) % len(frames) if self.fx["order"] == "sequence" else self.rng.randrange(len(frames))
+        self.i = (self.i + self.direction) % len(frames) if self.fx["order"] == "sequence" else self.rng.randrange(len(frames))
         f = frames[self.i]
         look: dict = {"on": True}
         top = self.base.get("brightness") or 255
@@ -139,6 +151,8 @@ class Player:
             look["brightness"] = int(top)
         hue = self._pick(f.get("hue"), 0, 360)
         step = self._pick(f.get("hue_step"), -360, 360)
+        if step is not None:
+            step *= self.direction
         if hue is not None or step is not None:
             self.hue = ((hue if hue is not None else self.hue) + (step or 0)) % 360
             sat = self._pick(f.get("saturation"), 0, 100)
@@ -150,7 +164,7 @@ class Player:
             for k in ("hs_color", "color_temp_kelvin"):
                 if self.base.get(k):
                     look[k] = self.base[k]
-        t = max(MIN_FRAME, (self._pick(f.get("time"), 0, 3600) or 1.0) / self.fx["speed"])
+        t = max(MIN_FRAME, (self._pick(f.get("time"), 0, 3600) or 1.0) / (self.fx["speed"] * self.speed))
         transition = t if self.fx["smooth"] else 0.0
         if self.fade:
             t, transition, self.fade = max(t, self.fade), max(transition, self.fade), 0.0
