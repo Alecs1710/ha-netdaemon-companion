@@ -489,19 +489,25 @@ class Bond:
         player = fx.Player(effect, self.look, seed=seed, fade=fade, speed=speed, direction=direction, hue_offset=hue_offset, frame_offset=frame_offset)
         if not only or only == self.members[:1]:
             self._player = player  # its colour is remembered when the bond leaves this effect
+        next_at = time.monotonic()
         while True:
             look, t, transition = player.next()
             t = max(t, self.hub.pace)
-            transition = min(transition, t) if transition else None
+            tr = round(min(transition * 1.05, t + 0.15), 2) if transition else None
             targets = only or list(self.members)
             mode = "mirror" if only else self.d["mode"]
             for delay, e in zip(bl.delays(mode, len(targets), min(self.d["delay"], t * 2)), targets):
                 if delay <= 0:
-                    self._send(e, look, transition)
+                    self._send(e, look, tr)
                 else:
-                    self._later.append(self.hass.loop.call_later(delay, lambda e=e: self._send(e, look, transition)))
+                    self._later.append(self.hass.loop.call_later(delay, lambda e=e, tr=tr: self._send(e, look, tr)))
             self._later = [h for h in self._later if not h.cancelled() and h.when() > self.hass.loop.time()]
-            await asyncio.sleep(t)
+            next_at += t
+            wait = next_at - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            else:
+                next_at = time.monotonic()
 
     # ---- membership
 

@@ -44,6 +44,7 @@ class Driver:
         self.entity_id = entity_id
         self.ours: collections.deque = collections.deque(maxlen=60)  # context ids of our recent commands
         self.expect: tuple[float, dict] | None = None  # when, and the look last sent
+        self._last_sent: dict | None = None  # full look last sent to the device (for delta-only commands)
         self._outbox: tuple[dict, float | None] | None = None
         self._sender: asyncio.Task | None = None
         self._last = 0.0
@@ -87,10 +88,24 @@ class Driver:
             await self._call(look, transition)
 
     async def _call(self, look: dict, transition: float | None) -> None:
-        domain, service, data = bl.command(look, self.caps(), transition)
-        if service is None:
+        st = self.hass.states.get(self.entity_id)
+        is_on = st is not None and st.state == "on"
+        if look.get("on") and is_on and self._last_sent and self._last_sent.get("on"):
+            delta: dict = {"on": True}
+            changed_any = False
+            for k in ("brightness", "hs_color", "color_temp_kelvin", "effect", "value", "position"):
+                if k in look and look[k] != self._last_sent.get(k):
+                    delta[k] = look[k]
+                    changed_any = True
+            if not changed_any:
+                return
+        else:
+            delta = look
+        domain, service, data = bl.command(delta, self.caps(), round(transition, 2) if transition else None)
+        if service is None or (service == "turn_on" and not data and is_on):
             return  # nothing in this look applies to this kind of entity
         self.expect = (time.monotonic(), look)
+        self._last_sent = dict(look) if look.get("on") else None
         context = Context()
         self.ours.append(context.id)
         try:
@@ -184,11 +199,18 @@ class Driver:
             speed=self.effect_speed,
             direction=-1 if self.effect_direction == "reverse" else 1,
         )
+        next_at = time.monotonic()
         while True:
             look, t, transition = player.next()
             t = max(t, self.hub.pace)
-            self.send(look, min(transition, t) if transition else None)
-            await asyncio.sleep(t)
+            tr = round(min(transition * 1.05, t + 0.15), 2) if transition else None
+            self.send(look, tr)
+            next_at += t
+            wait = next_at - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            else:
+                next_at = time.monotonic()
 
 
 class LightHub:
@@ -307,6 +329,12 @@ class LightHub:
             return
         ours = new.context is not None and new.context.id in d.ours
         old = event.data.get("old_state")
+        if new.state in ("off", "unavailable", "unknown"):
+            d._last_sent = None
+        elif not ours:
+            actual_now = bl.look_of(new.state, dict(new.attributes), entity_id.split(".")[0])
+            if not d.is_echo(new.context, actual_now):
+                d._last_sent = None
         if d.effect:
             # Turned off by hand: the effect stops and comes back when the light is turned on again.
             # Taken over by hand (another colour, say): the effect stops.
@@ -383,6 +411,7 @@ class LightHub:
         """For the calibration screen: exactly this command, no bond, no calibration."""
         self.calibrating.add(entity_id)
         d = self.driver(entity_id)
+        d._last_sent = None
         d.stop_effect()
         d.send(look)
 
