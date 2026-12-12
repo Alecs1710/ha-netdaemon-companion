@@ -464,6 +464,19 @@ class LightHub:
                 reg.async_update_entity(entity_id, hidden_by=er.RegistryEntryHider.INTEGRATION)
                 self.hidden.append(entity_id)
 
+    def _default_name(self, e) -> str | None:
+        """The entity's integration/device name (following parent device renames)."""
+        from homeassistant.helpers import device_registry as dr
+
+        dev = dr.async_get(self.hass).async_get(e.device_id) if e.device_id else None
+        dev_name = (dev.name_by_user or dev.name).strip() if dev and (dev.name_by_user or dev.name) else None
+        orig = e.original_name.strip() if e.original_name else None
+        if e.has_entity_name:
+            if dev_name and orig:
+                return dev_name if orig.lower() == dev_name.lower() else f"{dev_name} {orig}"
+            return orig or dev_name
+        return orig or dev_name
+
     def clean_name(self, entity_id: str) -> str:
         """The original light's name without Companion's suffix."""
         from homeassistant.helpers import entity_registry as er
@@ -471,9 +484,9 @@ class LightHub:
         e = er.async_get(self.hass).async_get(entity_id)
         info = self.renamed.get(entity_id)
         if info and e is not None and e.name == info.get("applied"):
-            base = info.get("prev") or e.original_name
+            base = info.get("prev") or self._default_name(e)
         elif e is not None:
-            base = e.name or e.original_name
+            base = e.name or self._default_name(e)
         else:
             base = None
         if not base:
@@ -512,10 +525,10 @@ class LightHub:
                 continue
             info = self.renamed.get(eid)
             if info and e.name == info.get("applied"):
-                base = info.get("prev") or e.original_name
+                base = info.get("prev") or self._default_name(e)
                 prev = info.get("prev")
             else:
-                base = e.name or e.original_name
+                base = e.name or self._default_name(e)
                 prev = e.name
             if not base:
                 st = self.hass.states.get(eid)

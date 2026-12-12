@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.12
+
+- **Parent device renames update Companion lights:** renaming a device in Home Assistant now immediately updates its Companion light's name (and the original's `(base)` name) too.
+
 ## 3.0.11
 
 - **One-click Update & Restart in Companion:** **Status** now has **Check for update**, **Update & Restart HA**, and **Restart HA** buttons (plus a top banner whenever a new HACS release is ready), so you don't need to jump between HACS, Updates, and Developer Tools.
