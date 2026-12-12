@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.7
+
+- **Clean up orphaned Companion lights:** removes stale `light.*_companion` entities whose original light no longer exists (preventing duplicate `*_companion_2` entities).
+- **Never copy `(base)` onto Companion lights:** `clean_name` now always strips the configured original suffix even if the rename cache was out of sync.
+
 ## 3.0.6
 
 - **Integrated Lights UI:** organized **Lights** into **Lights & Bonds** (with a live list of your Companion lights you can click to control), **Effects**, **Calibration**, and grouped **Settings** (**Lights & Identity** and **Bonding Defaults**), with concise descriptions across **Lights** and **Pools**.

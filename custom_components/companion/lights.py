@@ -415,7 +415,11 @@ class LightHub:
         if not base:
             st = self.hass.states.get(entity_id)
             base = st.attributes.get("friendly_name") if st else None
-        return str(base).strip() if base else entity_id
+        out = str(base).strip() if base else entity_id
+        suffix = str(self.settings.get("original_suffix", "(base)") or "").strip()
+        if suffix and out.endswith(f" {suffix}"):
+            out = out[: -len(suffix) - 1].strip() or out
+        return out
 
     def apply_original_names(self, entity_ids: list[str] | None = None) -> None:
         """Append the configured suffix (e.g. '(base)') to original lights, or restore them if cleared."""
@@ -455,6 +459,9 @@ class LightHub:
             if not base:
                 continue
             if base.endswith(f" {suffix}") or base == suffix:
+                if e.name == base and eid not in self.renamed:
+                    self.renamed[eid] = {"prev": None, "applied": e.name}
+                    changed = True
                 continue
             target = f"{base} {suffix}"
             if e.name != target:
