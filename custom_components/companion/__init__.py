@@ -180,7 +180,7 @@ def _register_commands(hass: HomeAssistant) -> None:
         ws_lights, ws_bond_create, ws_bond_leave, ws_bond_settings, ws_bond_answer,
         ws_effect_save, ws_effect_delete, ws_effect_try, ws_calibration_show, ws_calibration_save, ws_calibration_pair, ws_calibration_done,
         ws_light_settings, ws_light_effect_settings,
-        ws_versions, ws_version, ws_discard, ws_live,
+        ws_versions, ws_version, ws_discard, ws_live, ws_check_update,
     ):
         websocket_api.async_register_command(hass, command)
 
@@ -531,6 +531,52 @@ def _lights_info(hass) -> dict:
             for real, w in sorted(hub.wrappers.items())
         ],
     }
+
+
+@websocket_api.websocket_command({vol.Required("type"): "companion/check_update"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_check_update(hass, connection, msg):
+    """Refresh HACS's Companion repository if possible and check GitHub's latest release."""
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+    c = _companion(hass)
+    hacs_refreshed = False
+    hacs = hass.data.get("hacs")
+    if hacs is not None:
+        try:
+            repos = getattr(hacs, "repositories", None)
+            repo = repos.get_by_full_name("Alecs1710/ha-netdaemon-companion") if repos is not None else None
+            if repo is not None:
+                await repo.update_repository(force=True)
+                hacs_refreshed = True
+        except Exception as e:  # noqa: BLE001 - HACS internals vary by version
+            _LOGGER.debug("Could not refresh HACS repository directly: %s", e)
+    if hass.states.get("update.companion") is not None:
+        try:
+            await hass.services.async_call("homeassistant", "update_entity", {"entity_id": "update.companion"}, blocking=True)
+        except Exception:  # noqa: BLE001
+            pass
+
+    latest = None
+    try:
+        session = async_get_clientsession(hass)
+        async with session.get(
+            "https://api.github.com/repos/Alecs1710/ha-netdaemon-companion/releases/latest",
+            headers={"Accept": "application/vnd.github+json"},
+            timeout=10,
+        ) as resp:
+            if resp.status == 200:
+                data = await resp.json()
+                latest = str(data.get("tag_name") or "").lstrip("v") or None
+    except Exception as e:  # noqa: BLE001
+        _LOGGER.debug("GitHub release check failed: %s", e)
+
+    connection.send_result(msg["id"], {
+        "installed": c.version,
+        "latest": latest,
+        "hacs_refreshed": hacs_refreshed,
+    })
 
 
 @websocket_api.websocket_command({vol.Required("type"): "companion/lights"})

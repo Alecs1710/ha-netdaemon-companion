@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.14
+
+- **Real update check in Status:** **Check for update** now refreshes HACS's Companion repository directly (`repo.update_repository(force=True)`) and checks GitHub's latest release so it works even when `homeassistant.update_entity` is a no-op.
+
 ## 3.0.13
 
 - **Remove lingering empty Companion service entries:** unlinks/removes any empty device still attached to Companion (including Matter/other-integration devices that were left empty on Companion's config entry), and labels the Companion service device as `Automations & Kill Switches`.
