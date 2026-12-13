@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.2.1
+
+- **Fixed: the Companion page did not open after an update until you refreshed it** ("the name "companion-panel" has already been used" in the log). A page that was open during the update now loads again by itself.
+
 ## 3.2.0
 
 - **Nothing is missed while a device is unavailable.** State triggers used to ignore every change to or from "unavailable" / "unknown", so a door that opened, or a laptop that was unplugged, while its sensor was away started nothing. Now what it shows when it comes back is compared with what it showed before: different is a change (with From and To as usual), the same is not.

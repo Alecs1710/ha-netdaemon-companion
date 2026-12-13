@@ -31,13 +31,14 @@ const pools = [plug("desk", "Desk"), plug("bed", "Bed"),
   { id: "plugs", name: "All plugs", same_type: true, include: [{ target: { pool_id: ["desk", "bed"] } }], exclude: [], member_of: [] }];
 const automation = { id: "a", name: "Night", enabled: true, dry_run: false, for_each: "plugs", triggers: [{ type: "interval", id: "tick", every: 60 }], conditions: [], actions: [{ type: "code", code: "return;" }] };
 
+const source = () => fs.readFileSync(new URL("../../custom_components/companion/frontend/companion-panel.js", import.meta.url), "utf8");
 async function panel(timers = { setTimeout, clearTimeout }) {
   let Panel;
   const sandbox = { console, URL, Intl, ...timers, setInterval: () => 0, clearInterval() {}, HTMLElement: Node, CustomEvent: class { constructor(type, o) { Object.assign(this, { type }, o); } },
     document: { createElement: (t) => new Node(t), createTextNode: (t) => t, body: new Node("body"), querySelector: () => null },
-    customElements: { get: () => class {}, define: (_, c) => { Panel = c; }, whenDefined: async () => {} }, navigator: {}, location: { pathname: "/companion" }, history: { pushState() {}, replaceState() {} } };
+    customElements: { get: (name) => (name === "companion-panel" ? undefined : class {}), define: (_, c) => { Panel = c; }, whenDefined: async () => {} }, navigator: {}, location: { pathname: "/companion" }, history: { pushState() {}, replaceState() {} } };
   sandbox.window = sandbox;
-  vm.runInNewContext(fs.readFileSync(new URL("../../custom_components/companion/frontend/companion-panel.js", import.meta.url), "utf8"), sandbox);
+  vm.runInNewContext(source(), sandbox);
   const answers = { "companion/list": (m) => ({ pool: pools, shape: shapes, automation: [{ ...automation, triggers: 1, conditions: 0, actions: 1, problems: [] }] })[m.kind],
     "companion/get": (m) => ({ problems: [], item: structuredClone(m.kind === "automation" ? automation : (m.kind === "pool" ? pools : shapes).find((x) => x.id === m.item_id)) }) };
   const p = new Panel();
@@ -51,6 +52,22 @@ async function panel(timers = { setTimeout, clearTimeout }) {
 }
 const settle = () => new Promise((r) => setTimeout(r, 5));
 const assertDrawn = async (p) => { await settle(); assert.ok(!p._body.text.includes("Something went wrong"), p._body.text.slice(0, 400)); };
+
+test("an update while the page is open loads the page again, once", () => {
+  const kept = {};
+  let reloads = 0;
+  const load = () => {
+    const sandbox = { console, URL, Intl, HTMLElement: Node, navigator: {}, document: { createElement: (t) => new Node(t) },
+      customElements: { get: () => class {}, define: () => { throw new Error("already defined"); }, whenDefined: async () => {} },
+      sessionStorage: { getItem: (k) => kept[k] ?? null, setItem: (k, v) => { kept[k] = v; } }, location: { pathname: "/companion", reload: () => { reloads += 1; } } };
+    sandbox.window = sandbox;
+    vm.runInNewContext(source(), sandbox);
+  };
+  load();
+  assert.equal(reloads, 1);
+  load();
+  assert.equal(reloads, 1); // no endless reloading
+});
 
 test("New automation opens the editor", async () => {
   const p = await panel();

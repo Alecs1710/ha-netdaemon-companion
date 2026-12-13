@@ -1721,4 +1721,13 @@ class CompanionPanel extends HTMLElement {
   }
 }
 
-customElements.define("companion-panel", CompanionPanel);
+if (!customElements.get("companion-panel")) customElements.define("companion-panel", CompanionPanel);
+else {
+  // Companion was updated while this page was open. A browser cannot replace the panel it already has, and Home
+  // Assistant has taken the old one off the page by now, so load the page again. Not twice in a row, whatever happens.
+  const last = Number(sessionStorage.getItem("companion-reloaded")) || 0;
+  if (Date.now() - last > 30000) {
+    sessionStorage.setItem("companion-reloaded", String(Date.now()));
+    location.reload();
+  }
+}
