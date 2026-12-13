@@ -131,6 +131,8 @@ ha-card{display:block;margin-bottom:16px}
 .item-head{font-size:16px;line-height:24px;color:var(--primary-text-color);overflow-wrap:anywhere}
 .item-sub{font-size:14px;line-height:20px;color:var(--secondary-text-color);display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .item-end{flex:none;display:flex;align-items:center}
+.pool-inside{margin-left:28px;border-left:2px solid var(--c-outline)}
+.pool-inside>ha-button{margin:4px 0 8px 8px}
 .fab{display:inline-flex;align-items:center;gap:12px;height:56px;padding:0 20px 0 16px;border:none;border-radius:16px;background:var(--primary-color);color:var(--text-primary-color,#fff);font:inherit;font-size:14px;font-weight:500;letter-spacing:.1px;cursor:pointer;box-shadow:0 3px 5px -1px rgba(0,0,0,.2),0 6px 10px rgba(0,0,0,.14)}
 .fab:hover{filter:brightness(1.08)}
 .subnav{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 16px}
@@ -298,11 +300,11 @@ class CompanionPanel extends HTMLElement {
   _toolbarIcons() {
     const icon = (path, label, onclick) => el("ha-icon-button", { ".path": path, ".label": label, title: label, onclick });
     const ed = this._editing;
+    const hist = ed?.originalId && ["automation", "pool", "shape"].includes(ed.kind) ? [icon(MDI.history, "Earlier versions", () => this._historyDialog(ed.kind, ed.originalId))] : [];
     if (ed?.kind === "automation") return [
       ...(ed.originalId ? [icon(MDI.run, "Run now (conditions still apply)", () => this._command("run", ed.originalId)), icon(MDI.stop, "Stop what it is doing now", () => this._command("stop", ed.originalId))] : []),
       icon(MDI.code, "Preview", () => this._preview("automation", ed.item)), ...hist,
       ...(ed.originalId ? [icon(MDI.export, "Export", () => this._export("automation", ed.originalId)), icon(MDI.copy, "Duplicate", () => this._duplicate()), icon(MDI.delete, "Delete", () => this._delete("automation", ed.originalId, ed.item.name))] : [])];
-    const hist = ed?.originalId && ["automation", "pool", "shape"].includes(ed.kind) ? [icon(MDI.history, "Earlier versions", () => this._historyDialog(ed.kind, ed.originalId))] : [];
     if (ed?.kind === "shape") return ed.originalId ? [...hist, icon(MDI.export, "Export", () => this._export("shape", ed.originalId)), icon(MDI.delete, "Delete", () => this._delete("shape", ed.originalId, ed.item.name))] : [];
     if (ed?.kind === "bond") return [icon(MDI.delete, "Unbond all", () => this._delete("bond", ed.originalId, "this bond"))];
     if (ed?.kind === "effect") return ed.originalId ? [icon(MDI.delete, "Delete", () => this._delete("effect", ed.originalId, ed.item.name))] : [];
@@ -952,18 +954,13 @@ class CompanionPanel extends HTMLElement {
 
   async _poolList(view) {
     await this._loadPools();
-    const items = this._pools.map((p) => {
-      const ids = p.broken ? [] : this._resolvePool(p, new Set([p.id]));
-      const parents = (p.member_of || []).map((id) => this._pools.find((x) => x.id === id)?.name || id);
-      return this._item({ icon: MDI.pool, head: p.name, onclick: () => this._open("pool", p.id),
-        sub: p.broken || `${p.shape ? `a ${this._shape(p.shape)?.name || p.shape} · ` : ""}${p.same_type ? "same type · " : ""}${ids.length} entit${ids.length === 1 ? "y" : "ies"}${(p.exclude || []).length ? " · with exceptions" : ""}${parents.length ? ` · in ${parents.join(", ")}` : ""}` });
-    });
+    const items = this._poolTree();
     const shapeItems = (this._shapes || []).map((x) => this._item({ icon: MDI.pool, head: x.name, onclick: () => this._open("shape", x.id),
       end: x.broken ? null : el("ha-button", { appearance: "plain", size: "small", onclick: (e) => { e.stopPropagation(); this._newPoolFrom(x); } }, "New pool"),
       sub: x.broken || `${x.slots.length} slot${x.slots.length === 1 ? "" : "s"}: ${x.slots.map((sl) => sl.label || sl.name).join(", ")}${x.problems?.length ? ` · ${x.problems.length} problem(s)` : ""}` }));
     view.replaceChildren(el("ha-card", {},
       el("div", { class: "card-header" }, el("h2", { text: "Pools" })),
-      el("p", { class: "intro", text: "Reusable, live-updating entity lists for triggers, conditions, actions, and C#." }),
+      el("p", { class: "intro", text: "Reusable, live-updating entity lists for triggers, conditions, actions, and C#. Open the arrow to see the pools inside a pool." }),
       items.length ? el("div", { class: "list" }, items) : el("div", { class: "empty", text: "No pools yet. Create one with “New pool”." })),
       el("ha-card", {},
         el("div", { class: "card-header" }, el("h2", { text: "Blueprints" }),
@@ -971,7 +968,37 @@ class CompanionPanel extends HTMLElement {
         el("p", { class: "intro", text: "Named-slot templates for pools (e.g. switch + power sensor) that automations can run for each." }),
         shapeItems.length ? el("div", { class: "list" }, shapeItems) : el("div", { class: "empty", text: "No blueprints yet." })));
   }
-  _newPoolFrom(shape) { this._editing = { kind: "pool", originalId: null, problems: [], item: { name: "", id: "", include: [], exclude: [], shape: shape.id, slots: {} } }; this._render(); }
+  // Pools nested the way they contain each other: only pools that are in no other pool are at the top, and
+  // the rest open under the pool (or pools) they belong to.
+  _poolTree() {
+    const byId = new Map(this._pools.map((p) => [p.id, p]));
+    const inside = (p) => (p.broken ? [] : [...new Set((p.include || []).flatMap((r) => r.target?.pool_id || []))].map((id) => byId.get(id)).filter((x) => x && x !== p));
+    const open = (this._openPools = this._openPools || new Set());
+    const row = (p, path) => {
+      const kids = inside(p).filter((k) => !path.has(k.id));
+      const shape = this._shape(p.shape || this._membersShape(p));
+      const n = p.broken ? 0 : this._resolvePool(p, new Set([p.id])).length;
+      const what = kids.length ? `${kids.length} ${shape && !p.shape ? `× ${shape.name}` : `pool${kids.length === 1 ? "" : "s"}`} · ` : shape ? `${shape.name} · ` : "";
+      const end = kids.length ? el("ha-icon-button", { ".path": MDI.down, ".label": "Show what is inside", title: "Show what is inside" }) : null;
+      const item = this._item({ icon: MDI.pool, head: p.name, end, onclick: () => this._open("pool", p.id),
+        sub: p.broken || `${what}${n} entit${n === 1 ? "y" : "ies"}${(p.exclude || []).length ? " · with exceptions" : ""}` });
+      if (!kids.length) return item;
+      const box = el("div", { class: "pool-inside" });
+      const draw = () => {
+        const on = open.has(p.id);
+        end.path = on ? MDI.up : MDI.down;
+        end.setAttribute("aria-expanded", String(on));
+        box.replaceChildren(...(on ? [...kids.map((k) => row(k, new Set([...path, k.id]))),
+          el("ha-button", { appearance: "plain", size: "small", onclick: () => this._newPoolFrom(p.shape ? null : shape, p.id) }, el("ha-svg-icon", { slot: "start", ".path": MDI.plus }), `New ${shape && !p.shape ? shape.name : "pool"} in ${p.name}`)] : []));
+      };
+      end.addEventListener("click", () => { if (!open.delete(p.id)) open.add(p.id); draw(); });
+      draw();
+      return el("div", {}, item, box);
+    };
+    const nested = new Set(this._pools.flatMap((p) => inside(p).map((k) => k.id)));
+    return this._pools.filter((p) => !nested.has(p.id)).map((p) => row(p, new Set([p.id])));
+  }
+  _newPoolFrom(shape, parent) { this._editing = { kind: "pool", originalId: null, problems: [], item: { name: "", id: "", include: [], exclude: [], member_of: parent ? [parent] : [], ...(shape ? { shape: shape.id, slots: {} } : {}) } }; this._render(); }
   _newShape() { this._editing = { kind: "shape", originalId: null, problems: [], item: { name: "", id: "", slots: [{ name: "", label: "", required: true }] } }; this._render(); }
 
   _shapeEditor(view) {

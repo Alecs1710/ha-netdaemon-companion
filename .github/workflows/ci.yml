@@ -24,6 +24,8 @@ jobs:
           python -m unittest discover -s tests/generator -v
       - name: Panel script parses
         run: node --check custom_components/companion/frontend/companion-panel.js
+      - name: Panel tests (every page and editor opens)
+        run: node --test tests/panel/panel.test.mjs
       - name: Generate the sample automations and pools
         run: python tests/generator/generate_samples.py "$RUNNER_TEMP/generated"
       # Runtime tests, plus a compile of the runtime and the generated samples the way NetDaemon does it.

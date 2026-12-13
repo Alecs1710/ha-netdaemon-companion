@@ -38,6 +38,7 @@ jobs:
           pip install pyyaml
           python3 -m unittest discover -s tests/generator
           node --check custom_components/companion/frontend/companion-panel.js
+          node --test tests/panel/panel.test.mjs
           python3 tests/generator/generate_samples.py "$RUNNER_TEMP/generated"
           COMPANION_GENERATED="$RUNNER_TEMP/generated" dotnet test ha-netdaemon-companion.slnx
       - name: Publish the release

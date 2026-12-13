@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.18
+
+- **Fixed: "New automation" did nothing, and no automation could be opened.** The editor's toolbar used a button list before it existed, so the page failed to draw. New tests open every editor, so a page that cannot be drawn no longer gets released.
+- **Pools nested in the list:** a pool inside another pool is now shown under it (open the arrow), instead of every pool in one flat list. **New ... in ...** at the end of an open pool makes one that is already in it, from the same blueprint.
+
 ## 3.0.17
 
 - **Named triggers:** every trigger can have a name. C# sees which one started the run as `run.Trigger` (e.g. `if (run.Trigger == "idle")`), and the Timeline shows it. One automation can now hold a whole function with several triggers, instead of one automation per trigger.
