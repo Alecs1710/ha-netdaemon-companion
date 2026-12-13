@@ -715,6 +715,8 @@ def _model_steps(steps, key, reads, writes):
             m["target"] = _model_target(st.get("target"))
             (writes if key == "actions" else reads).extend(describe_target(st.get("target")))
         if key == "triggers":
+            if str(st.get("id") or "").strip():
+                m["id"] = str(st["id"]).strip()  # run.Trigger in C#: which trigger started the run
             if kind == "state":
                 m["from"] = None if st.get("from") in (None, "") else str(st["from"])
                 m["to"] = None if st.get("to") in (None, "") else str(st["to"])

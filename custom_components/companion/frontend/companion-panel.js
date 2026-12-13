@@ -537,6 +537,11 @@ class CompanionPanel extends HTMLElement {
   }
 
   _stepSchema(key, step) {
+    const fields = this._stepFields(key, step);
+    // Every trigger can have a name, so one automation with several triggers knows which one started it.
+    return key === "triggers" ? [...fields, { name: "id", label: "Name (optional)", helper: "C# sees it as run.Trigger, e.g. if (run.Trigger == \"idle\"). The Timeline shows it too.", selector: { text: {} } }] : fields;
+  }
+  _stepFields(key, step) {
     const type = { name: "type", label: "Type", required: true, selector: { select: { mode: "dropdown", options: Object.entries(TYPES[key]).map(([value, label]) => ({ value, label })) } } };
     const t = step.type;
     const slotList = this._slotsFor(this._editing?.item?.for_each);
@@ -576,6 +581,10 @@ class CompanionPanel extends HTMLElement {
   }
 
   _stepSummary(key, s) {
+    const text = this._stepText(key, s);
+    return key === "triggers" && s.id ? `${s.id}: ${text}` : text;
+  }
+  _stepText(key, s) {
     const t = s.type, tt = this._targetText(s.target);
     const range = [s.above != null && s.above !== "" ? `above ${s.above}` : "", s.below != null && s.below !== "" ? `below ${s.below}` : ""].filter(Boolean).join(" and ");
     const forText = durationText(s.for) ? ` for ${durationText(s.for)}` : "";

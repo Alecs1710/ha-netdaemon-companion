@@ -46,6 +46,7 @@ public sealed class ModelAutomation : CompanionAutomation
     private void AddTrigger(JsonElement t)
     {
         var forTime = Model.Seconds(t, "for") is { } f && f > 0 ? TimeSpan.FromSeconds(f) : (TimeSpan?)null;
+        NextTriggerId = Model.Str(t, "id");
         switch (Model.Str(t, "type"))
         {
             case "state":
@@ -76,6 +77,8 @@ public sealed class ModelAutomation : CompanionAutomation
                 Tracer.Run("setup").Error(null, $"Unknown trigger '{Model.Str(t, "type")}'");
                 break;
         }
+
+        NextTriggerId = null;
     }
 
     protected override void Prepare(AutomationRun run)

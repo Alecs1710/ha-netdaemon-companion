@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.17
+
+- **Named triggers:** every trigger can have a name. C# sees which one started the run as `run.Trigger` (e.g. `if (run.Trigger == "idle")`), and the Timeline shows it. One automation can now hold a whole function with several triggers, instead of one automation per trigger.
+
 ## 3.0.16
 
 - **Colours in sync on dashboards while an effect plays:** Companion lights show the colour Companion sent last (what the bulb is fading to). Many bulbs, Matter ones especially, report nothing while they fade, so their tiles stayed on an old colour; bonded lights now all show the bond's colour.

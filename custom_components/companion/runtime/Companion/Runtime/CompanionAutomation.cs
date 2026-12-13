@@ -152,6 +152,9 @@ public abstract class CompanionAutomation : IDisposable
 
     protected AutomationTracer Tracer { get; }
 
+    /// <summary>The name the next trigger set up gets (its runs see it as <see cref="AutomationRun.Trigger"/>).</summary>
+    protected string? NextTriggerId { get; set; }
+
     /// <summary>Decide whether a run continues. Use <see cref="AutomationRun.All"/> so every condition is traced.</summary>
     protected abstract bool Conditions(AutomationRun run);
 
@@ -177,6 +180,7 @@ public abstract class CompanionAutomation : IDisposable
     /// <summary>Like <see cref="WhenState(string, string?, string?, TimeSpan?)"/> for any entity in a target (each has its own timer).</summary>
     protected void WhenState(Target target, string? from = null, string? to = null, TimeSpan? forTime = null, string? attribute = null)
     {
+        var triggerId = NextTriggerId;
         var pendings = new Dictionary<string, IDisposable>(StringComparer.Ordinal);
         Subscribe(Home.StateChanges
             .Where(c => Covers(target, c.EntityId))
@@ -212,12 +216,12 @@ public abstract class CompanionAutomation : IDisposable
                     pendings[entity] = Timer($"state:{entity}:{attribute}", what, wait, () =>
                     {
                         pendings.Remove(entity);
-                        Fire($"{what} for {Describe(wait)}");
+                        Fire($"{what} for {Describe(wait)}", triggerId);
                     });
                 }
                 else
                 {
-                    Fire(what);
+                    Fire(what, triggerId);
                 }
             }));
     }
@@ -232,6 +236,7 @@ public abstract class CompanionAutomation : IDisposable
     /// <summary>Like <see cref="WhenNumber(string, double?, double?, TimeSpan?)"/> for any entity in a target.</summary>
     protected void WhenNumber(Target target, double? above = null, double? below = null, TimeSpan? forTime = null)
     {
+        var triggerId = NextTriggerId;
         bool InRange(string? state) =>
             AutomationRun.ParseNumber(state) is { } v && (above is null || v > above) && (below is null || v < below);
 
@@ -263,12 +268,12 @@ public abstract class CompanionAutomation : IDisposable
                     pendings[entity] = Timer($"number:{entity}", what, wait, () =>
                     {
                         pendings.Remove(entity);
-                        Fire($"{what} for {Describe(wait)}");
+                        Fire($"{what} for {Describe(wait)}", triggerId);
                     });
                 }
                 else
                 {
-                    Fire(what);
+                    Fire(what, triggerId);
                 }
             }));
     }
@@ -276,6 +281,7 @@ public abstract class CompanionAutomation : IDisposable
     /// <summary>Fires every day at the given local time.</summary>
     protected void AtTime(int hour, int minute)
     {
+        var triggerId = NextTriggerId;
         void ScheduleNext()
         {
             var now = Scheduler.Now.ToLocalTime();
@@ -287,7 +293,7 @@ public abstract class CompanionAutomation : IDisposable
 
             Subscribe(Scheduler.Schedule(next, () =>
             {
-                Fire($"time {hour:00}:{minute:00}");
+                Fire($"time {hour:00}:{minute:00}", triggerId);
                 ScheduleNext();
             }));
         }
@@ -298,6 +304,7 @@ public abstract class CompanionAutomation : IDisposable
     /// <summary>Fires at sunrise or sunset (from sun.sun), shifted by an offset (negative: before).</summary>
     protected void AtSun(bool sunrise, TimeSpan offset)
     {
+        var triggerId = NextTriggerId;
         var name = sunrise ? "sunrise" : "sunset";
         void ScheduleNext(TimeSpan retry)
         {
@@ -316,7 +323,7 @@ public abstract class CompanionAutomation : IDisposable
 
             Subscribe(Scheduler.Schedule(when, () =>
             {
-                Fire(offset == TimeSpan.Zero ? name : $"{name} {(offset < TimeSpan.Zero ? "-" : "+")}{Describe(offset.Duration())}");
+                Fire(offset == TimeSpan.Zero ? name : $"{name} {(offset < TimeSpan.Zero ? "-" : "+")}{Describe(offset.Duration())}", triggerId);
                 Subscribe(Scheduler.Schedule(TimeSpan.FromMinutes(2), () => ScheduleNext(TimeSpan.FromMinutes(1))));
             }));
         }
@@ -325,7 +332,9 @@ public abstract class CompanionAutomation : IDisposable
     }
 
     /// <summary>Fires on a Home Assistant event, optionally only when its data has the given values.</summary>
-    protected void WhenEvent(string eventType, IReadOnlyDictionary<string, string>? match = null) =>
+    protected void WhenEvent(string eventType, IReadOnlyDictionary<string, string>? match = null)
+    {
+        var triggerId = NextTriggerId;
         Subscribe(Home.Events.Where(e => e.Type == eventType).Subscribe(e =>
         {
             if (match is not null && match.Any(kv => HaHome.AttributeText(e.Data, kv.Key) != kv.Value))
@@ -333,15 +342,23 @@ public abstract class CompanionAutomation : IDisposable
                 return;
             }
 
-            Fire($"event {eventType}");
+            Fire($"event {eventType}", triggerId);
         }));
+    }
 
     /// <summary>Fires repeatedly with the given interval.</summary>
-    protected void Every(TimeSpan interval) =>
-        Subscribe(Scheduler.SchedulePeriodic(interval, () => Fire($"every {Describe(interval)}")));
+    protected void Every(TimeSpan interval)
+    {
+        var triggerId = NextTriggerId;
+        Subscribe(Scheduler.SchedulePeriodic(interval, () => Fire($"every {Describe(interval)}", triggerId)));
+    }
 
     /// <summary>Fires once when NetDaemon starts the automation.</summary>
-    protected void AtStartup() => Subscribe(Scheduler.Schedule(TimeSpan.Zero, () => Fire("NetDaemon started")));
+    protected void AtStartup()
+    {
+        var triggerId = NextTriggerId;
+        Subscribe(Scheduler.Schedule(TimeSpan.Zero, () => Fire("NetDaemon started", triggerId)));
+    }
 
     public void Dispose()
     {
@@ -361,8 +378,13 @@ public abstract class CompanionAutomation : IDisposable
     }
 
     /// <summary>Start a run for <paramref name="trigger"/>, following <see cref="Mode"/>.</summary>
-    protected void Fire(string trigger)
+    protected void Fire(string trigger, string? triggerId = null)
     {
+        if (!string.IsNullOrEmpty(triggerId))
+        {
+            trigger = $"{triggerId}: {trigger}"; // the Timeline shows which trigger it was
+        }
+
         AutomationRun run;
         List<AutomationRun> restart = [];
         Task before = Task.CompletedTask;
@@ -392,7 +414,7 @@ public abstract class CompanionAutomation : IDisposable
                 restart = _active.ToList();
             }
 
-            run = new AutomationRun(Home, Scheduler, Tracer.Run(trigger), DryRun);
+            run = new AutomationRun(Home, Scheduler, Tracer.Run(trigger), DryRun) { Trigger = triggerId };
             Prepare(run);
             _active.Add(run);
             if (Mode == RunMode.Queued)

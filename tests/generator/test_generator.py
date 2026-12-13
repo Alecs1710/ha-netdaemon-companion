@@ -46,6 +46,13 @@ class ValidateTests(unittest.TestCase):
 
 
 class ModelTests(unittest.TestCase):
+    def test_trigger_names_reach_the_runtime(self):
+        a = {"name": "Named", "triggers": [{"type": "interval", "every": 60, "id": " tick "}, {"type": "interval", "every": 90}],
+             "actions": [{"type": "delay", "seconds": 1}]}
+        triggers = generator.model_automation(a)["triggers"]
+        self.assertEqual("tick", triggers[0]["id"])
+        self.assertNotIn("id", triggers[1])
+
     def test_model_is_plain_data_with_reads_and_writes(self):
         m = generator.model_automation(automation(name='He said "hi"', dry_run=True, mode="restart"), switch="switch.companion_x")
         self.assertEqual({"id": "he_said_hi", "name": 'He said "hi"', "dry_run": True, "mode": "restart", "switch": "switch.companion_x"},

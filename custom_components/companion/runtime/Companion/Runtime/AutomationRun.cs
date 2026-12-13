@@ -25,6 +25,12 @@ public sealed class AutomationRun : IDisposable
     public TraceRun Trace { get; }
     public bool DryRun { get; }
 
+    /// <summary>
+    /// The name of the trigger that started this run (the trigger's "Name" in Companion), e.g.
+    /// <c>if (run.Trigger == "idle") ...</c>; null if that trigger has no name.
+    /// </summary>
+    public string? Trigger { get; internal set; }
+
     /// <summary>For an automation that runs For each: the member's slots (name to entity id, or "pool:id").</summary>
     public IReadOnlyDictionary<string, string> Slots { get; internal set; } = new Dictionary<string, string>();
 

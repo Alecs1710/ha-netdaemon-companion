@@ -83,6 +83,30 @@ public class HostTests : IDisposable
     }
 
     [Fact]
+    public void Named_triggers_say_which_one_started_the_run()
+    {
+        var path = Model(new { pools = Array.Empty<object>(), automations = new[] { new
+        {
+            id = "named", name = "named", dry_run = false, mode = "parallel", @switch = (string?)null,
+            triggers = new object[]
+            {
+                new { type = "state", id = "press", target = new { entity_id = new[] { "input_button.go" } } },
+                new { type = "interval", id = "tick", every = 60 },
+                new { type = "interval", every = 90 },
+            },
+            conditions = Array.Empty<object>(),
+            actions = new[] { ToggleHall },
+        } } });
+        using var host = new CompanionHost(_home, _clock, null, null, path, _hub);
+        Press();
+        _clock.AdvanceBy(TimeSpan.FromSeconds(91));
+        var triggers = _sink.Records.Where(r => r.Kind == TraceKind.Trigger).Select(r => r.Text).ToList();
+        Assert.Contains(triggers, t => t.StartsWith("press: input_button.go", StringComparison.Ordinal));
+        Assert.Contains(triggers, t => t.StartsWith("tick: every", StringComparison.Ordinal));
+        Assert.Contains(triggers, t => t.StartsWith("every", StringComparison.Ordinal)); // unnamed: as before
+    }
+
+    [Fact]
     public void The_all_switch_and_the_stop_button_stop_runs()
     {
         _home.Set("switch.companion_all", "on");
