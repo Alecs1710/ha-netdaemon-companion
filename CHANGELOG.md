@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The browser's Back and Forward buttons move between the Companion page's pages and close dialogs.
+- The Import dialog uses Home Assistant's own text field and button.
+
 ## 3.2.1
 
 - **Fixed: the Companion page did not open after an update until you refreshed it** ("the name "companion-panel" has already been used" in the log). A page that was open during the update now loads again by itself.

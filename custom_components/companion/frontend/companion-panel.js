@@ -19,6 +19,7 @@ const MDI = {
   copy: "M19,21H8V7H19M19,5H8A2,2 0 0,0 6,7V21A2,2 0 0,0 8,23H19A2,2 0 0,0 21,21V7A2,2 0 0,0 19,5M16,1H4A2,2 0 0,0 2,3V17H4V3H16V1Z",
   code: "M8,3A2,2 0 0,0 6,5V9A2,2 0 0,1 4,11H3V13H4A2,2 0 0,1 6,15V19A2,2 0 0,0 8,21H10V19H8V14A2,2 0 0,0 6,12A2,2 0 0,0 8,10V5H10V3M16,3A2,2 0 0,1 18,5V9A2,2 0 0,0 20,11H21V13H20A2,2 0 0,0 18,15V19A2,2 0 0,1 16,21H14V19H16V14A2,2 0 0,1 18,12A2,2 0 0,1 16,10V5H14V3H16Z",
   export: "M14,2H6A2,2 0 0,0 4,4V20A2,2 0 0,0 6,22H18A2,2 0 0,0 20,20V8L14,2M12,19L8,15H10.5V12H13.5V15H16L12,19M13,9V3.5L18.5,9H13Z",
+  upload: "M9,16V10H5L12,3L19,10H15V16H9M5,20V18H19V20H5Z",
   import: "M14,2H6A2,2 0 0,0 4,4V20A2,2 0 0,0 6,22H18A2,2 0 0,0 20,20V8L14,2M12,12L16,16H13.5V19H10.5V16H8L12,12M13,9V3.5L18.5,9H13Z",
   close: "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z",
   trigger: "M11,15H6L13,1V9H18L11,23V15Z",
@@ -35,6 +36,7 @@ const MDI = {
   run: "M8,5.14V19.14L19,12.14L8,5.14Z",
   refresh: "M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z",
 };
+const EDITOR_TABS = { automation: "automations", pool: "pools", shape: "pools", effect: "lights", bond: "lights" };
 const TABS = [
   ["automations", "Automations", MDI.robot], ["pools", "Pools", MDI.pool], ["lights", "Lights", MDI.bond], ["timeline", "Timeline", MDI.timeline],
   ["map", "Map", MDI.map], ["status", "Status", MDI.status],
@@ -194,7 +196,6 @@ pre.code{background:var(--c-tint);color:var(--primary-text-color);border-radius:
 .modal .top{display:flex;align-items:center;gap:8px;margin-bottom:8px}
 .modal h2{margin:0;flex:1;font-size:var(--ha-font-size-2xl,24px);font-weight:var(--ha-font-weight-normal,400)}
 .modal .buttons{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
-textarea.import{width:100%;min-height:200px;font:13px var(--ha-font-family-code,monospace);background:var(--c-tint);color:var(--primary-text-color);border:1px solid var(--c-outline);border-radius:8px;padding:10px;box-sizing:border-box}
 `;
 
 class CompanionPanel extends HTMLElement {
@@ -202,6 +203,12 @@ class CompanionPanel extends HTMLElement {
     super();
     this.attachShadow({ mode: "open" });
     this._editing = null; // {kind, item, originalId, problems}
+    this._pageOwner = Math.random().toString(36);
+    this._onPop = () => {
+      this._dismissModal();
+      if (this._route?.path === "/lights/calibration" && location.pathname === this._route.prefix + this._route.path) this.route = this._route;
+    };
+    this._onKey = (e) => { if (e.key === "Escape" && this._modalEl) this._closeModal(); };
     this._pools = [];
     this._live = new Set(); // elements that need .hass updates
   }
@@ -216,14 +223,77 @@ class CompanionPanel extends HTMLElement {
   set narrow(n) { const changed = this._narrow !== n; this._narrow = n; if (changed && this._ready) this._render(); }
   set route(r) {
     this._route = r;
-    const tab = this._tabFromRoute();
-    if (this._ready && tab !== this._tab) { this._tab = tab; this._leaveCalibration(); this._editing = null; this._render(); }
+    if (!this._ready) return;
+    const path = r?.path || "/";
+    // The pair list and the empty picker share a URL.
+    const picker = path === "/lights/calibration" && !!history.state?.companionPicker;
+    if (path === this._path && picker === this._picker) return; // same URL when a dialog closes
+    this._dismissModal();
+    this._path = path;
+    this._picker = picker;
+    this._leaveCalibration();
+    this._editing = this._pendingItem = null;
+    const [tab, kind, key, other] = path.split("/").filter(Boolean);
+    this._tab = TABS.some(([t]) => t === tab) ? tab : "automations";
+    this._lightsSub = kind === "effect" ? "effects" : ["effects", "settings", "calibration"].includes(kind) ? kind : "lights";
+    try {
+      if (tab === "lights" && kind === "calibration" && (picker || (key && other))) {
+        const a = picker ? history.state.companionPicker.a : decodeURIComponent(key);
+        const b = picker ? history.state.companionPicker.b : decodeURIComponent(other);
+        this._editing = { kind: "calibrate", originalId: null, problems: [], item: {}, a, b, step: "color", i: 0, pair: { color: [], bright: [], white: [] }, A: null, B: null };
+        if (!picker) this._pendingItem = { kind: "calibrate" };
+      } else if (key && EDITOR_TABS[kind] === tab) {
+        if (key === "new") this._editing = { kind, originalId: null, problems: [], item: this._draft || this._blank(kind) };
+        else this._pendingItem = { kind, id: decodeURIComponent(key) };
+      }
+    } catch (e) {
+      if (e instanceof URIError) return this._navigate("/" + this._tab, true);
+      throw e;
+    }
+    this._draft = null;
+    this._render();
   }
   set panel(p) { this._panel = p; }
 
-  _tabFromRoute() {
-    const seg = (this._route?.path || "").split("/").filter(Boolean)[0];
-    return TABS.some(([t]) => t === seg) ? seg : "automations";
+  _navigate(path, replace = false, picker = false) {
+    const url = (this._route?.prefix || "/companion") + path;
+    const pushed = !replace || this._ownsPage();
+    const state = { ...history.state, companionPage: pushed ? this._pageOwner + path : null, companionPicker: picker };
+    delete state.companionDialog;
+    delete state.companionDialogId;
+    // Reuse the dialog entry so Back goes straight to the page underneath.
+    if (this._ownsDialog()) { this._dismissModal(); replace = true; }
+    if (replace) history.replaceState(state, "", url);
+    else history.pushState(state, "", url);
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace } }));
+    // HA may skip its route callback when only history state changed.
+    if (path === this._route?.path && !!picker !== this._picker) this.route = this._route;
+  }
+
+  _parent() {
+    return this._tab === "lights" ? "/lights/" + this._lightsSub : "/" + this._tab;
+  }
+
+  _ownsPage() { return history.state?.companionPage === this._pageOwner + this._route?.path; }
+  _close() {
+    if (this._ownsPage()) history.back();
+    else this._navigate(this._parent(), true);
+  }
+
+  _itemPath(kind, id) {
+    // Keep an actual id of "new" distinct from an unsaved item.
+    return "/" + EDITOR_TABS[kind] + "/" + kind + "/" + (id === "new" ? "%6Eew" : encodeURIComponent(id));
+  }
+  _open(kind, id) { this._navigate(this._itemPath(kind, id)); }
+  _new(kind, draft) {
+    this._draft = draft;
+    this._navigate("/" + EDITOR_TABS[kind] + "/" + kind + "/new");
+  }
+  _saved(ed, id) {
+    if (this._editing !== ed || ed.originalId === id) return;
+    // Keep the live editor (including scroll and expanded steps) on a save.
+    this._path = this._itemPath(ed.kind, id);
+    this._navigate(this._path, true);
   }
 
   async _start() {
@@ -231,11 +301,10 @@ class CompanionPanel extends HTMLElement {
     this._root = el("div", { style: "height:100%" });
     this.shadowRoot.append(this._root);
     try { await loadHaElements(); } catch (e) { console.warn("Companion: could not preload Home Assistant controls", e); }
-    this._tab = this._tabFromRoute();
     await this._loadPools();
     try { this._labels = Object.fromEntries((await this.ws({ type: "config/label_registry/list" })).map((l) => [l.label_id, l])); } catch { this._labels = {}; }
     this._ready = true;
-    this._render();
+    this.route = this._route;
     this._startTimer();
     try {
       this._unsubBonds = await this._hass.connection.subscribeEvents(() => this._bondsUpdated(), "companion_bonds_updated");
@@ -250,8 +319,18 @@ class CompanionPanel extends HTMLElement {
       if (!this._editing && this._tab === "status") this._renderBody(); else this._refreshBanners();
     }, 20000);
   }
-  disconnectedCallback() { clearInterval(this._timer); this._timer = null; }
-  connectedCallback() { if (this._ready) this._startTimer(); if (this._waiting) this._waitForHa(); }
+  disconnectedCallback() {
+    clearInterval(this._timer); this._timer = null;
+    window.removeEventListener("popstate", this._onPop);
+    window.removeEventListener("keydown", this._onKey);
+    this._dismissModal();
+  }
+  connectedCallback() {
+    window.addEventListener("popstate", this._onPop);
+    window.addEventListener("keydown", this._onKey);
+    if (this._ready) this._startTimer();
+    if (this._waiting) this._waitForHa();
+  }
 
   // Home Assistant rejects with plain objects, {code, message} or (connection lost) {error: {code, message}}:
   // turned into real errors here, so every message shown has its text.
@@ -334,7 +413,7 @@ class CompanionPanel extends HTMLElement {
       icon(MDI.code, "Preview", () => this._preview("automation", ed.item)), ...hist,
       ...(ed.originalId ? [icon(MDI.export, "Export", () => this._export("automation", ed.originalId)), icon(MDI.copy, "Duplicate", () => this._duplicate()), icon(MDI.delete, "Delete", () => this._delete("automation", ed.originalId, ed.item.name))] : [])];
     if (ed?.kind === "shape") return ed.originalId ? [...hist, icon(MDI.export, "Export", () => this._export("shape", ed.originalId)), icon(MDI.delete, "Delete", () => this._delete("shape", ed.originalId, ed.item.name))] : [];
-    if (ed?.kind === "bond") return [icon(MDI.delete, "Unbond all", () => this._delete("bond", ed.originalId, "this bond"))];
+    if (ed?.kind === "bond" && ed.originalId) return [icon(MDI.delete, "Unbond all", () => this._delete("bond", ed.originalId, "this bond"))];
     if (ed?.kind === "effect") return ed.originalId ? [icon(MDI.delete, "Delete", () => this._delete("effect", ed.originalId, ed.item.name))] : [];
     if (ed?.kind === "pool") return ed.originalId ? [...hist, icon(MDI.export, "Export", () => this._export("pool", ed.originalId)), icon(MDI.delete, "Delete", () => this._delete("pool", ed.originalId, ed.item.name))] : [];
     if (this._tab === "automations" || this._tab === "pools") return [icon(MDI.import, "Import", () => this._importDialog())];
@@ -367,6 +446,7 @@ class CompanionPanel extends HTMLElement {
     body.replaceChildren(this._bannerBox, view);
     this._refreshBanners();
     try {
+      if (this._pendingItem) return await this._loadItem(view);
       if (this._editing?.kind === "automation") this._automationEditor(view);
       else if (this._editing?.kind === "pool") this._poolEditor(view);
       else if (this._editing?.kind === "bond") await this._bondEditor(view);
@@ -381,6 +461,7 @@ class CompanionPanel extends HTMLElement {
       else if (this._tab === "status") await this._status(view);
     } catch (e) {
       if (this._view !== view) return; // a newer draw has replaced this one
+      if (this._pendingItem && e.code === "not_found") return this._navigate("/" + this._tab, true);
       if (this._haRestarting(e)) {
         view.replaceChildren(this._alert("info", "Home Assistant is restarting. This page comes back by itself."));
         this._waitForHa();
@@ -469,7 +550,7 @@ class CompanionPanel extends HTMLElement {
           this._closeModal();
           await this._loadPools();
           this._toast(r.changed.length ? `Discarded: ${r.changed.length} file(s) are back as last applied (the discarded versions are in their history).` : "Nothing to discard.");
-          if (this._editing && this._editing.originalId) await this._open(this._editing.kind, this._editing.originalId); else this._renderBody();
+          if (this._editing && this._editing.originalId) this._reloadItem(); else this._renderBody();
         } }, "Discard them"),
         el("ha-button", { appearance: "plain", onclick: () => this._closeModal() }, "Not now"), go));
   }
@@ -708,28 +789,50 @@ class CompanionPanel extends HTMLElement {
     this._toast(save.ok ? `${r.item.name} will be ${enabled ? "on" : "off"} once you apply the pending changes.` : (save.problems || []).join(" "));
     this._renderBody();
   }
-  _newAutomation() {
-    this._editing = { kind: "automation", originalId: null, problems: [], item: { name: "", id: "", enabled: true, dry_run: true, triggers: [{ type: "state", target: {} }], conditions: [], actions: [{ type: "service", target: {} }] } };
-    this._render();
+  _blank(kind) {
+    if (kind === "automation") return { name: "", id: "", enabled: true, dry_run: true, triggers: [{ type: "state", target: {} }], conditions: [], actions: [{ type: "service", target: {} }] };
+    if (kind === "shape") return { name: "", id: "", slots: [{ name: "", label: "", required: true }] };
+    if (kind === "effect") return { name: "", id: "", speed: 1, order: "random", smooth: true, frames: [{ hue: [0, 40], saturation: 100, brightness: [40, 100], time: [0.5, 1.5] }] };
+    if (kind === "pool") return { name: "", id: "", include: [], exclude: [], member_of: [] };
+    return {};
   }
-  async _open(kind, id) {
-    if (kind === "bond" || kind === "effect") {
-      const info = await this.ws({ type: "companion/lights" });
-      const found = (kind === "bond" ? info.bonds : info.effects).find((x) => x.id === id);
-      if (!found) { this._toast("Not found."); return; }
-      this._editing = { kind, originalId: id, problems: [], item: kind === "effect" ? JSON.parse(JSON.stringify(found)) : { name: found.name } };
-      this._render();
-      return;
-    }
-    try {
-      const r = await this.ws({ type: "companion/get", kind, item_id: id });
-      this._editing = { kind, originalId: id, problems: r.problems || [], item: r.item };
-      this._render();
-    } catch (e) { this._toast(e.message || "Not found."); }
+  _newAutomation() { this._new("automation"); }
+  _newPool() { this._new("pool"); }
+  _newShape() { this._new("shape"); }
+  _newEffect() { this._new("effect"); }
+  _newPoolFrom(shape, parent) {
+    this._new("pool", { ...this._blank("pool"), member_of: parent ? [parent] : [], ...(shape ? { shape: shape.id, slots: {} } : {}) });
   }
   _duplicate() {
-    const ed = this._editing;
-    this._editing = { kind: ed.kind, originalId: null, problems: [], item: { ...clone(ed.item), name: `${ed.item.name} (copy)`, id: `${ed.item.id}_copy` } };
+    const { kind, item } = this._editing;
+    this._new(kind, { ...clone(item), name: item.name + " (copy)", id: item.id + "_copy" });
+  }
+  _reloadItem() {
+    this._pendingItem = { kind: this._editing.kind, id: this._editing.originalId };
+    this._renderBody();
+  }
+  async _loadItem(view) {
+    const { kind, id } = this._pendingItem;
+    let item, problems;
+    if (kind === "calibrate") {
+      const ed = this._editing;
+      const r = await this.ws({ type: "companion/calibration/pair", a: ed.a, b: ed.b });
+      if (view !== this._view) return;
+      ed.pair = r.pair || ed.pair;
+    } else {
+      if (kind === "bond" || kind === "effect") {
+        const info = await this.ws({ type: "companion/lights" });
+        const found = (kind === "bond" ? info.bonds : info.effects).find((x) => x.id === id);
+        if (found) item = kind === "effect" ? clone(found) : { name: found.name };
+      } else {
+        const r = await this.ws({ type: "companion/get", kind, item_id: id });
+        item = r.item; problems = r.problems;
+      }
+      if (view !== this._view) return; // Back while the request was in flight
+      if (!item) return this._navigate("/" + this._tab, true);
+      this._editing = { kind, originalId: id, problems: problems || [], item };
+    }
+    this._pendingItem = null;
     this._render();
   }
 
@@ -876,6 +979,7 @@ class CompanionPanel extends HTMLElement {
       const r = await this.ws({ type: "companion/effects/save", effect: ed.item, original_id: ed.originalId });
       if (!r.ok) { ed.problems = r.problems; this._renderBody(); return; }
       const wasNew = !ed.originalId;
+      this._saved(ed, r.effect.id);
       ed.originalId = r.effect.id; ed.item = r.effect; ed.problems = [];
       if (wasNew) { this._toolbarEl?.replaceChildren(...this._toolbarIcons()); this._renderBody(); }
       if (ed.titleEl) ed.titleEl.textContent = r.effect.name;
@@ -887,6 +991,7 @@ class CompanionPanel extends HTMLElement {
     if (ed.kind === "pool" || ed.kind === "shape") await this._loadPools();
     // Stay in the editor, as it is (open steps, scroll position); it is now the saved item.
     const wasNew = !ed.originalId;
+    this._saved(ed, r.item.id);
     ed.originalId = r.item.id;
     ed.item.id = r.item.id;
     if (ed.problems.length) { ed.problems = []; this._renderBody(); }
@@ -896,7 +1001,6 @@ class CompanionPanel extends HTMLElement {
     this._toast(`Saved “${r.item.name}”.${n ? " Apply the pending changes to run it." : " NetDaemon already runs it like this."}`);
     this._refreshBanners();
   }
-  _close() { this._leaveCalibration(); this._editing = null; this._render(); }
   _leaveCalibration() { if (this._editing?.kind === "calibrate") this.ws({ type: "companion/calibration/done" }).catch(() => {}); }
 
   async _historyDialog(kind, id) {
@@ -927,11 +1031,10 @@ class CompanionPanel extends HTMLElement {
           if (kind === "bond") r = await this.ws({ type: "companion/bonds/leave", entity_ids: (await this.ws({ type: "companion/lights" })).bonds.find((x) => x.id === id)?.members || [] });
           else if (kind === "effect") r = await this.ws({ type: "companion/effects/delete", effect_id: id });
           else r = await this.ws({ type: "companion/delete", kind, item_id: id });
-          this._closeModal();
-          if (!r.ok) { this._toast((r.problems || []).join(" ")); return; }
+          if (!r.ok) { this._closeModal(); this._toast((r.problems || []).join(" ")); return; }
           if (kind === "pool" || kind === "shape") await this._loadPools();
           this._toast(kind === "bond" ? "Unbonded." : `Deleted “${name}”.${r.pending?.length ? " Apply the pending changes to stop it in NetDaemon." : ""}`);
-          this._editing = null; this._render();
+          this._closeModal(() => this._navigate(this._parent(), true));
         } }, "Delete")));
   }
 
@@ -953,27 +1056,53 @@ class CompanionPanel extends HTMLElement {
   }
 
   _importDialog() {
-    const ta = el("textarea", { class: "import", placeholder: "Paste exported automations or pools here" });
-    const file = el("input", { type: "file", accept: ".yaml,.yml,text/yaml", style: "display:none", onchange: async () => { ta.value = await file.files[0].text(); } });
-    const msg = el("div");
+    const msg = el("div"), filename = el("span", { class: "hint" });
+    const form = this._form([{ name: "text", label: "Or paste exported automations or pools here", selector: { text: { multiline: true } } }],
+      { text: "" }, () => msg.replaceChildren());
+    const file = el("input", { type: "file", accept: ".yaml,.yml,text/yaml", style: "display:none", onchange: async () => {
+      const chosen = file.files[0];
+      if (!chosen) return;
+      form.data = { text: await chosen.text() };
+      filename.textContent = chosen.name;
+      msg.replaceChildren();
+    } });
     this._modal("Import", el("p", { text: "Choose a .yaml file or paste its text. Automations and pools are both accepted." }), file,
-      el("ha-button", { appearance: "plain", onclick: () => file.click() }, "Choose file…"), el("div", { style: "height:8px" }), ta, msg,
+      el("ha-button", { appearance: "plain", onclick: () => file.click() }, el("ha-svg-icon", { slot: "start", ".path": MDI.upload }), "Choose file…"),
+      filename, form, msg,
       el("div", { class: "buttons" },
         el("ha-button", { appearance: "plain", onclick: () => this._closeModal() }, "Close"),
         el("ha-button", { onclick: async () => {
-          const r = await this.ws({ type: "companion/import", text: ta.value });
+          const text = form.data.text;
+          if (!text?.trim()) return msg.replaceChildren(this._alert("error", "Choose a file or paste its text."));
+          const r = await this.ws({ type: "companion/import", text });
           msg.replaceChildren(...(r.imported?.length ? [this._alert("success", "Imported: " + r.imported.join(", "))] : []), ...(r.problems || []).map((p) => this._alert("error", p)));
           if (r.imported?.length) { await this._loadPools(); this._renderBody(); }
         } }, "Import")));
   }
 
   _modal(title, ...content) {
-    this._closeModal();
+    if (!this._ownsDialog()) {
+      this._dialogId = Math.random().toString(36);
+      history.pushState({ ...history.state, companionDialog: true, companionDialogId: this._dialogId }, "");
+    }
+    this._modalEl?.remove();
     this._modalEl = el("div", { class: "modal", onclick: (e) => { if (e.target === this._modalEl) this._closeModal(); } },
       el("div", { class: "box", role: "dialog" }, el("div", { class: "top" }, el("h2", { text: title }), el("ha-icon-button", { ".path": MDI.close, ".label": "Close", onclick: () => this._closeModal() })), ...content.filter(Boolean)));
     this.shadowRoot.append(this._modalEl);
   }
-  _closeModal() { this._modalEl?.remove(); this._modalEl = null; }
+  _ownsDialog() { return !!this._dialogId && history.state?.companionDialogId === this._dialogId; }
+  _dismissModal() {
+    this._modalEl?.remove();
+    this._modalEl = this._dialogId = null;
+  }
+  _closeModal(after) {
+    const back = this._ownsDialog();
+    this._dismissModal();
+    if (back) {
+      if (after) window.addEventListener("popstate", after, { once: true });
+      history.back();
+    } else after?.();
+  }
 
   // ---------------------------------------------------------------- pools
   // A pool is stored as rows ({target, only}). The editor shows one "Contains" and one "Leave out" target
@@ -1034,9 +1163,6 @@ class CompanionPanel extends HTMLElement {
     const nested = new Set(this._pools.flatMap((p) => inside(p).map((k) => k.id)));
     return this._pools.filter((p) => !nested.has(p.id)).map((p) => row(p, new Set([p.id])));
   }
-  _newPoolFrom(shape, parent) { this._editing = { kind: "pool", originalId: null, problems: [], item: { name: "", id: "", include: [], exclude: [], member_of: parent ? [parent] : [], ...(shape ? { shape: shape.id, slots: {} } : {}) } }; this._render(); }
-  _newShape() { this._editing = { kind: "shape", originalId: null, problems: [], item: { name: "", id: "", slots: [{ name: "", label: "", required: true }] } }; this._render(); }
-
   _shapeEditor(view) {
     const ed = this._editing, sh = ed.item;
     const domains = [...new Set(Object.keys(this._hass.states).map((id) => id.split(".")[0]))].sort().map((d) => ({ value: d, label: d }));
@@ -1115,8 +1241,6 @@ class CompanionPanel extends HTMLElement {
         el("div", { class: "card-content" }, box,
           el("ha-button", { class: "add", appearance: "filled", variant: "neutral", size: "small", onclick: () => { sh.slots.push({ name: "", label: "", required: true }); draw(); } }, el("ha-svg-icon", { slot: "start", ".path": MDI.plus }), "Add slot"))));
   }
-  _newPool() { this._editing = { kind: "pool", originalId: null, problems: [], item: { name: "", id: "", include: [], exclude: [], member_of: [] } }; this._render(); }
-
   _poolEditor(view) {
     const ed = this._editing, p = ed.item;
     p.member_of = p.member_of || [];
@@ -1250,7 +1374,7 @@ class CompanionPanel extends HTMLElement {
       ["settings", "Settings"],
     ];
     const nav = el("div", { class: "subnav" }, ...subTabs.map(([id, label]) =>
-      el("button", { class: sub === id ? "on" : "", onclick: () => { this._lightsSub = id; this._render(); } }, label)));
+      el("button", { class: sub === id ? "on" : "", onclick: () => this._navigate("/lights/" + id) }, label)));
     const card = (title, intro, items, empty, button) => el("ha-card", {},
       el("div", { class: "card-header" }, el("h2", { text: title }), button || null),
       intro ? el("p", { class: "intro", text: intro }) : null,
@@ -1352,7 +1476,7 @@ class CompanionPanel extends HTMLElement {
   }
   _keepRule() { return this._lightsInfo?.settings?.bond_keep || "ask"; }
 
-  _newBondDialog() {
+  _newBondDialog(view) {
     let picked = [], keep = "";
     const ask = this._keepRule() === "ask";
     const keepForm = () => this._form([{ name: "keep", label: "The bond keeps the mode of", selector: { select: { mode: "dropdown", options: picked.map((e) => ({ value: e, label: `${this._name(e)}: ${this._modeText(e)}` })) } } }],
@@ -1360,22 +1484,26 @@ class CompanionPanel extends HTMLElement {
     const keepBox = el("div");
     const form = this._form([{ name: "entities", label: "Bond these", helper: `Two or more of one kind (lights with lights). Ones already bonded bring their bond along.${ask ? "" : ` The bond keeps ${this._keepRule() === "newest" ? "the last one's" : "the first one's"} mode (Settings).`}`, selector: { entity: { multiple: true, domain: ["light", "switch", "input_boolean", "fan", "siren", "humidifier", "number", "input_number", "select", "input_select", "cover"] } } }],
       { entities: [] }, (v) => { picked = v.entities || []; if (!picked.includes(keep)) keep = picked[0] || ""; if (ask) keepBox.replaceChildren(...(picked.length > 1 ? [keepForm()] : [])); });
-    this._modal("Bond", form, keepBox, el("div", { class: "buttons" },
-      el("ha-button", { appearance: "plain", onclick: () => this._closeModal() }, "Cancel"),
+    const buttons = el("div", { class: "buttons" },
+      el("ha-button", { appearance: "plain", onclick: () => view ? this._close() : this._closeModal() }, "Cancel"),
       el("ha-button", { onclick: async () => {
         const rule = this._keepRule();
         const chosen = ask ? keep || picked[0] : picked.length > 1 ? (rule === "newest" ? picked[picked.length - 1] : picked[0]) : null;
         const r = await this.ws({ type: "companion/bonds/create", entity_ids: picked, keep: chosen });
         if (!r.ok) { this._toast(r.problems.join(" ")); return; }
-        this._closeModal(); this._open("bond", r.bond.id);
-      } }, "Bond")));
+        this._navigate(this._itemPath("bond", r.bond.id), !!view);
+      } }, "Bond"));
+    if (view) view.replaceChildren(el("ha-card", { header: "Bond" }, form, keepBox, buttons));
+    else this._modal("Bond", form, keepBox, buttons);
   }
 
   async _bondEditor(view) {
     const ed = this._editing;
     const info = this._lightsInfo = await this.ws({ type: "companion/lights" });
+    if (view !== this._view) return;
+    if (!ed.originalId) return this._newBondDialog(view);
     const b = info.bonds.find((x) => x.id === ed.originalId);
-    if (!b) { this._editing = null; this._render(); return; }
+    if (!b) return this._navigate("/lights", true);
     const s = { ...b.settings };
     const save = async (change) => { try { await this.ws({ type: "companion/bonds/settings", bond_id: b.id, settings: change }); } catch (e) { this._toast(e.message); } };
     const notifyOptions = Object.keys(this._hass.services?.notify || {}).filter((n) => n !== "send_message" && n !== "persistent_notification").sort().map((n) => ({ value: `notify.${n}`, label: n.replace(/^mobile_app_/, "Phone: ").replace(/_/g, " ") }));
@@ -1435,7 +1563,8 @@ class CompanionPanel extends HTMLElement {
     const live = el("div");
     this._drawBondLive = async () => {
       const now = (await this.ws({ type: "companion/lights" })).bonds.find((x) => x.id === b.id);
-      if (!now) { this._editing = null; this._render(); return; }
+      if (view !== this._view) return;
+      if (!now) return this._navigate("/lights", true);
       const first = this._companionOf(info, now.members[0]);
       const effects = now.kind === "light" ? ["None", ...info.effects.map((e) => e.name)] : [];
       const current = now.effect || "None";
@@ -1462,11 +1591,6 @@ class CompanionPanel extends HTMLElement {
   _moreInfo(entityId) { this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true })); }
 
   // ---- effects
-  _newEffect() {
-    this._editing = { kind: "effect", originalId: null, problems: [], item: { name: "", id: "", speed: 1, order: "random", smooth: true, frames: [{ hue: [0, 40], saturation: 100, brightness: [40, 100], time: [0.5, 1.5] }] } };
-    this._render();
-  }
-
   _effectEditor(view) {
     const ed = this._editing, e = ed.item;
     const details = this._form([
@@ -1499,10 +1623,9 @@ class CompanionPanel extends HTMLElement {
   }
 
   // ---- calibration
-  async _openCalibration(a = "", b = "") {
-    this._editing = { kind: "calibrate", originalId: null, problems: [], item: {}, a, b, step: "color", i: 0, pair: { color: [], bright: [], white: [] }, A: null, B: null };
-    if (a && b) this._editing.pair = (await this.ws({ type: "companion/calibration/pair", a, b })).pair || this._editing.pair;
-    this._render();
+  _openCalibration(a, b) {
+    const pair = a && b && a !== b ? "/" + encodeURIComponent(a) + "/" + encodeURIComponent(b) : "";
+    this._navigate("/lights/calibration" + pair, false, pair ? false : { a: a || "", b: b || "" });
   }
 
   // A saved point belongs to the slot (and step) it was saved in. Points saved before 3.0.1 have no slot:
@@ -1537,9 +1660,10 @@ class CompanionPanel extends HTMLElement {
     const pick = this._form([{ type: "grid", name: "", schema: [
       { name: "a", label: "Light A", selector: { entity: { domain: ["light"] } } },
       { name: "b", label: "Light B", selector: { entity: { domain: ["light"] } } }] }],
-    { a: ed.a, b: ed.b }, async (v) => {
+    { a: ed.a, b: ed.b }, (v) => {
+      if (v.a === ed.a && v.b === ed.b) return;
+      if ((v.a && v.b && v.a !== v.b) || !this._picker) return this._openCalibration(v.a, v.b);
       ed.a = v.a || ""; ed.b = v.b || ""; pick.data = v;
-      if (ed.a && ed.b && ed.a !== ed.b) { ed.pair = (await this.ws({ type: "companion/calibration/pair", a: ed.a, b: ed.b })).pair || { color: [], bright: [], white: [] }; ed.A = ed.B = null; this._renderBody(); }
     });
     const head = el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Calibrate two lights" })),
       el("p", { class: "intro", text: "Pick two lights you can see at once. While here, their bonds and effects leave them alone." }), el("div", { class: "card-content" }, pick));
