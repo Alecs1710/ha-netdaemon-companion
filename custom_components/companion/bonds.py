@@ -595,8 +595,10 @@ class Bond:
             return
         if driver.is_echo(new_state.context, actual):
             return
-        if self._fx and not by_person and driver.expect is not None and time.monotonic() - driver.expect[0] < 5:
-            return  # effects keep the device busy: late reports
+        if self._fx and not by_person:
+            # While an effect plays, only a person's change counts. Anything else (a late report, which some bulbs
+            # send long after a fade, or the bulb's own app) is put right by the next frame: the effect goes on.
+            return
         kept = self._kept.get(entity_id)
         if kept is not None and not bl.differs(actual, kept):
             return
@@ -639,8 +641,17 @@ class Bond:
         if choice == "apply":
             ref = self.transform.to_reference(actual, entity_id)
             change = {k: v for k, v in ref.items() if k in ("on", "brightness", "hs_color", "color_temp_kelvin", "value", "position")}
-            if self.look.get("on") or not self.effect:
-                change["effect"] = actual.get("effect")  # (turning a member on keeps the bond's effect)
+            native = actual.get("effect")
+            if self.effect and self.look.get("on"):
+                # A Companion effect goes on: the change becomes its brightness (and its colour, for effects that
+                # play around the light's colour). A bulb reports no effect of ours, so that never ends it; only
+                # one of the bulb's own effects takes over.
+                keep = ("on", "brightness", *(fx.COLOR_KEYS if fx.uses_base_color(self.hub.effects.get(self.effect) or {}) else ()))
+                change = {k: v for k, v in change.items() if k in keep}
+                if native not in NO_EFFECT:
+                    change["effect"] = native
+            elif self.look.get("on") or not self.effect:
+                change["effect"] = native  # (turning a member on keeps the bond's effect)
             await self.set_look(change, source=entity_id, why=f"Change on {name} applied to the whole bond ({why})")
         elif choice == "leave":
             self.trace("action", f"{name} leaves the bond and keeps its setting ({why})", entity_id)

@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.2.4
+
+- **Fixed: a bond's effect turned to "None" by itself.** Bulbs that report late (some say nothing during a fade, then report much later) were taken for a change by hand, and applying it copied the bulb's own effect, which is always none. Now, while an effect plays:
+  - only a person's change (dashboard, app, voice) counts; anything else is put right by the next frame, so the effect goes on;
+  - a person's change keeps the effect playing with the new brightness (and the new colour, for effects that play around the light's colour, like Breathe). Only a bulb switching to one of its own effects takes over.
+
 ## 3.2.3
 
 - **Fixed: Back skipped the tabs.** Switching between Automations, Pools, Lights, Timeline, Map and Status now adds a page to the browser's history, so Back and Forward go through them (Home Assistant's tab bar replaced the page instead).
