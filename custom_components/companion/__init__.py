@@ -8,20 +8,18 @@ generates NetDaemon C# into /config/companion/netdaemon (NetDaemon's app folder)
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import logging
 import pathlib
 from typing import Any
 
 import voluptuous as vol
-from homeassistant.components import frontend, panel_custom, websocket_api
-from homeassistant.components.http import StaticPathConfig
+from homeassistant.components import frontend, websocket_api
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
 
-from . import generator
+from . import generator, panel_kit
 from .bonds import BondError, BondManager
 from .lights import LightHub
 from .linked import LinkedEntities
@@ -119,23 +117,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     companion = Companion(hass, str(integration.version))
     hass.data[DOMAIN] = companion
 
-    panel_js = FRONTEND / "companion-panel.js"
-    digest = await hass.async_add_executor_job(lambda: hashlib.sha256(panel_js.read_bytes()).hexdigest()[:10])
-    await hass.http.async_register_static_paths([StaticPathConfig(STATIC_URL, str(FRONTEND), cache_headers=False)])
-    await panel_custom.async_register_panel(
-        hass,
-        frontend_url_path=PANEL_URL_PATH,
-        webcomponent_name=PANEL_ELEMENT,
-        sidebar_title="Companion",
-        sidebar_icon="mdi:robot-outline",
-        module_url=f"{STATIC_URL}/companion-panel.js?v={digest}",
-        require_admin=True,
-        config={"version": companion.version},
-    )
-    # The dashboard tile feature ("Bond with…") for every light card.
-    feature_js = FRONTEND / "companion-features.js"
-    fdigest = await hass.async_add_executor_job(lambda: hashlib.sha256(feature_js.read_bytes()).hexdigest()[:10])
-    frontend.add_extra_js_url(hass, f"{STATIC_URL}/companion-features.js?v={fdigest}")
+    # The panel (and its copy of ha-panel-kit in frontend/kit/) and the dashboard tile feature ("Bond with…").
+    await panel_kit.async_register_panel(
+        hass, folder=FRONTEND, static_url=STATIC_URL, module="companion-panel.js", url_path=PANEL_URL_PATH,
+        element=PANEL_ELEMENT, title="Companion", icon="mdi:robot-outline", config={"version": companion.version})
+    await panel_kit.async_add_extra_module(hass, folder=FRONTEND, static_url=STATIC_URL, name="companion-features.js")
     _register_commands(hass)
     _register_services(hass)
     await companion.lights.async_load()

@@ -31,7 +31,12 @@ const pools = [plug("desk", "Desk"), plug("bed", "Bed"),
   { id: "plugs", name: "All plugs", same_type: true, include: [{ target: { pool_id: ["desk", "bed"] } }], exclude: [], member_of: [] }];
 const automation = { id: "a", name: "Night", enabled: true, dry_run: false, for_each: "plugs", triggers: [{ type: "interval", id: "tick", every: 60 }], conditions: [], actions: [{ type: "code", code: "return;" }] };
 
-const source = () => fs.readFileSync(new URL("../../custom_components/companion/frontend/companion-panel.js", import.meta.url), "utf8");
+// The panel is a module that imports its copy of ha-panel-kit; for this stand-in the kit is put in front of it as
+// plain script (its imports and exports taken out, in dependency order).
+const FRONTEND = "../../custom_components/companion/frontend/";
+const read = (rel) => fs.readFileSync(new URL(FRONTEND + rel, import.meta.url), "utf8");
+const plain = (text) => text.replace(/^import .*$/gm, "").replace(/^export \{[^}]*\}.*$/gm, "").replace(/^export /gm, "");
+const source = () => ["dom", "style", "guard", "dialogs", "router"].map((f) => plain(read(`kit/js/${f}.js`))).join("\n") + "\n" + plain(read("companion-panel.js"));
 async function panel(timers = { setTimeout, clearTimeout }, initial = "") {
   let Panel;
   const sandbox = { console, URL, Intl, ...timers, setInterval: () => 0, clearInterval() {}, HTMLElement: Node, CustomEvent: class { constructor(type, o) { Object.assign(this, { type }, o); } },

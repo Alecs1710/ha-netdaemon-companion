@@ -1,6 +1,8 @@
 // Companion panel: build NetDaemon automations and pools with Home Assistant's own building blocks
 // (hass-tabs-subpage, ha-card, ha-form, ha-selector, ha-expansion-panel, ha-service-control), and see what
 // they did and why. Talks to the integration over Home Assistant's websocket.
+// The shared parts (building elements, dialogs, moving between pages) come from ha-panel-kit, in ./kit/.
+import { el, loadHaElements, toast, fab, KIT_STYLE, defineOnce, createDialogs, createRouter } from "./kit/js/index.js?v=0.1.0";
 
 const MDI = {
   bulb: "M12,2A7,7 0 0,0 5,9C5,11.38 6.19,13.47 8,14.74V17A1,1 0 0,0 9,18H15A1,1 0 0,0 16,17V14.74C17.81,13.47 19,11.38 19,9A7,7 0 0,0 12,2M9,21A1,1 0 0,0 10,22H14A1,1 0 0,0 15,21V20H9V21Z",
@@ -74,32 +76,6 @@ const cleanTarget = (x, withExclude = true) => {
   return t;
 };
 
-// Home Assistant loads its editor controls lazily; loading the automation editor makes them available.
-async function loadHaElements() {
-  if (customElements.get("ha-form") && customElements.get("ha-service-control") && customElements.get("hass-tabs-subpage")) return;
-  await customElements.whenDefined("partial-panel-resolver");
-  const ppr = document.createElement("partial-panel-resolver");
-  ppr.hass = { panels: [{ url_path: "tmp", component_name: "config" }] };
-  ppr._updateRoutes();
-  await ppr.routerOptions.routes.tmp.load();
-  await customElements.whenDefined("ha-panel-config");
-  const cpr = document.createElement("ha-panel-config");
-  await cpr.routerOptions.routes.automation.load();
-}
-
-const el = (tag, attrs, ...kids) => {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs || {})) {
-    if (k.startsWith(".")) { if (v !== undefined) e[k.slice(1)] = v; continue; }
-    if (v === undefined || v === null || v === false) continue;
-    if (k === "class") e.className = v;
-    else if (k === "text") e.textContent = v;
-    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
-    else e.setAttribute(k, v === true ? "" : v);
-  }
-  e.append(...kids.flat().filter((x) => x !== null && x !== undefined && x !== false));
-  return e;
-};
 const clone = (x) => JSON.parse(JSON.stringify(x ?? null));
 const fmtTime = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
 const fmtWhen = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "—");
@@ -139,8 +115,6 @@ ha-card{display:block;margin-bottom:16px}
 .item-end{flex:none;display:flex;align-items:center}
 .pool-inside{margin-left:28px;border-left:2px solid var(--c-outline)}
 .pool-inside>ha-button{margin:4px 0 8px 8px}
-.fab{display:inline-flex;align-items:center;gap:12px;height:56px;padding:0 20px 0 16px;border:none;border-radius:16px;background:var(--primary-color);color:var(--text-primary-color,#fff);font:inherit;font-size:14px;font-weight:500;letter-spacing:.1px;cursor:pointer;box-shadow:0 3px 5px -1px rgba(0,0,0,.2),0 6px 10px rgba(0,0,0,.14)}
-.fab:hover{filter:brightness(1.08)}
 .subnav{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 16px}
 .subnav button{border:1px solid var(--c-outline);background:var(--c-surface);color:var(--primary-text-color);border-radius:18px;padding:6px 14px;font:inherit;font-size:14px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
 .subnav button:hover{background:var(--c-tint)}
@@ -191,11 +165,6 @@ ha-expansion-panel.step{display:block;margin-bottom:8px;--expansion-panel-summar
 .log .e{color:var(--error-color)}.log .w{color:var(--warning-color)}.log .t{color:var(--primary-color)}
 pre.code{background:var(--c-tint);color:var(--primary-text-color);border-radius:8px;padding:12px;overflow:auto;max-height:50vh;font:12px/1.5 var(--ha-font-family-code,monospace);margin:8px 0 16px;white-space:pre}
 .filters{padding:16px 16px 0}
-.modal{position:fixed;inset:0;z-index:10;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:16px}
-.modal .box{background:var(--ha-dialog-surface-background,var(--mdc-theme-surface,var(--c-surface)));color:var(--primary-text-color);border-radius:var(--ha-dialog-border-radius,24px);width:min(760px,100%);max-height:90vh;overflow:auto;padding:24px;box-shadow:0 8px 32px rgba(0,0,0,.35)}
-.modal .top{display:flex;align-items:center;gap:8px;margin-bottom:8px}
-.modal h2{margin:0;flex:1;font-size:var(--ha-font-size-2xl,24px);font-weight:var(--ha-font-weight-normal,400)}
-.modal .buttons{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
 `;
 
 class CompanionPanel extends HTMLElement {
@@ -203,25 +172,15 @@ class CompanionPanel extends HTMLElement {
     super();
     this.attachShadow({ mode: "open" });
     this._editing = null; // {kind, item, originalId, problems}
-    this._pageOwner = Math.random().toString(36);
+    // Dialogs that Back closes, and an address for every page (tabs included), from ha-panel-kit.
+    this._dialogs = createDialogs({ root: this.shadowRoot, closeIcon: MDI.close, key: "companion" });
+    this._router = createRouter({ route: () => this._route, root: this.shadowRoot, defaultPrefix: "/companion",
+      tabs: TABS.map(([t]) => t), dialogs: this._dialogs, key: "companion" });
+    this._router.captureTabs();
+    // The calibration pair list and its empty picker share one address: Back between them redraws.
     this._onPop = () => {
-      this._dismissModal();
       if (this._route?.path === "/lights/calibration" && location.pathname === this._route.prefix + this._route.path) this.route = this._route;
     };
-    this._onKey = (e) => { if (e.key === "Escape" && this._modalEl) this._closeModal(); };
-    // Home Assistant's tab bar replaces the history entry, so Back would skip tabs: switch tabs here instead, as a
-    // new page. Ctrl-, Shift- and middle-clicks still open a browser tab as usual.
-    this.shadowRoot.addEventListener("click", (e) => {
-      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      const prefix = this._route?.prefix || "/companion";
-      const link = e.composedPath().find((n) => n?.tagName === "A" && n.getAttribute("href"));
-      const href = link?.getAttribute("href") || "";
-      const tab = href.startsWith(prefix + "/") ? href.slice(prefix.length + 1) : null;
-      if (!tab || !TABS.some(([t]) => t === tab)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (this._route?.path !== "/" + tab) this._navigate("/" + tab);
-    }, true);
     this._pools = [];
     this._live = new Set(); // elements that need .hass updates
   }
@@ -269,16 +228,7 @@ class CompanionPanel extends HTMLElement {
   set panel(p) { this._panel = p; }
 
   _navigate(path, replace = false, picker = false) {
-    const url = (this._route?.prefix || "/companion") + path;
-    const pushed = !replace || this._ownsPage();
-    const state = { ...history.state, companionPage: pushed ? this._pageOwner + path : null, companionPicker: picker };
-    delete state.companionDialog;
-    delete state.companionDialogId;
-    // Reuse the dialog entry so Back goes straight to the page underneath.
-    if (this._ownsDialog()) { this._dismissModal(); replace = true; }
-    if (replace) history.replaceState(state, "", url);
-    else history.pushState(state, "", url);
-    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace } }));
+    this._router.navigate(path, { replace, state: { companionPicker: picker } });
     // HA may skip its route callback when only history state changed.
     if (path === this._route?.path && !!picker !== this._picker) this.route = this._route;
   }
@@ -287,11 +237,8 @@ class CompanionPanel extends HTMLElement {
     return this._tab === "lights" ? "/lights/" + this._lightsSub : "/" + this._tab;
   }
 
-  _ownsPage() { return history.state?.companionPage === this._pageOwner + this._route?.path; }
-  _close() {
-    if (this._ownsPage()) history.back();
-    else this._navigate(this._parent(), true);
-  }
+  _ownsPage() { return this._router.ownsPage(); }
+  _close() { this._router.back(this._parent()); }
 
   _itemPath(kind, id) {
     // Keep an actual id of "new" distinct from an unsaved item.
@@ -310,7 +257,7 @@ class CompanionPanel extends HTMLElement {
   }
 
   async _start() {
-    this.shadowRoot.append(el("style", { text: STYLE }));
+    this.shadowRoot.append(el("style", { text: KIT_STYLE + STYLE }));
     this._root = el("div", { style: "height:100%" });
     this.shadowRoot.append(this._root);
     try { await loadHaElements(); } catch (e) { console.warn("Companion: could not preload Home Assistant controls", e); }
@@ -335,12 +282,11 @@ class CompanionPanel extends HTMLElement {
   disconnectedCallback() {
     clearInterval(this._timer); this._timer = null;
     window.removeEventListener("popstate", this._onPop);
-    window.removeEventListener("keydown", this._onKey);
-    this._dismissModal();
+    this._dialogs.disconnect();
   }
   connectedCallback() {
+    this._dialogs.connect();
     window.addEventListener("popstate", this._onPop);
-    window.addEventListener("keydown", this._onKey);
     if (this._ready) this._startTimer();
     if (this._waiting) this._waitForHa();
   }
@@ -396,7 +342,7 @@ class CompanionPanel extends HTMLElement {
     return sh ? sh.slots : [];
   }
   _live_(e) { this._live.add(e); return e; }
-  _toast(message) { this.dispatchEvent(new CustomEvent("hass-notification", { detail: { message, duration: 6000 }, bubbles: true, composed: true })); }
+  _toast(message) { toast(this, message); }
 
   // ---------------------------------------------------------------- page frame (HA's own tabbed page)
   _render() {
@@ -435,7 +381,6 @@ class CompanionPanel extends HTMLElement {
   }
 
   _fab() {
-    const fab = (label, path, onclick) => el("button", { slot: "fab", class: "fab", onclick }, el("ha-svg-icon", { ".path": path }), label);
     if (this._editing && ["bond", "calibrate"].includes(this._editing.kind)) return null;  // these change right away
     if (this._editing) return fab("Save", MDI.save, () => this._save().catch((e) => this._toast(this._haRestarting(e) ? "Not saved: Home Assistant is restarting. Your changes are still here; save again in a moment." : `Not saved: ${e.message}`)));
     if (this._tab === "automations") return fab("New automation", MDI.plus, () => this._newAutomation());
@@ -1093,28 +1038,13 @@ class CompanionPanel extends HTMLElement {
         } }, "Import")));
   }
 
-  _modal(title, ...content) {
-    if (!this._ownsDialog()) {
-      this._dialogId = Math.random().toString(36);
-      history.pushState({ ...history.state, companionDialog: true, companionDialogId: this._dialogId }, "");
-    }
-    this._modalEl?.remove();
-    this._modalEl = el("div", { class: "modal", onclick: (e) => { if (e.target === this._modalEl) this._closeModal(); } },
-      el("div", { class: "box", role: "dialog" }, el("div", { class: "top" }, el("h2", { text: title }), el("ha-icon-button", { ".path": MDI.close, ".label": "Close", onclick: () => this._closeModal() })), ...content.filter(Boolean)));
-    this.shadowRoot.append(this._modalEl);
-  }
-  _ownsDialog() { return !!this._dialogId && history.state?.companionDialogId === this._dialogId; }
-  _dismissModal() {
-    this._modalEl?.remove();
-    this._modalEl = this._dialogId = null;
-  }
+  // Dialogs (ha-panel-kit): Back, Escape, the close button and a click outside close them.
+  _modal(title, ...content) { this._dialogs.open(title, ...content); }
+  get _modalEl() { return this._dialogs.current; }
+  _ownsDialog() { return this._dialogs.owns(); }
+  _dismissModal() { this._dialogs.dismiss(); }
   _closeModal(after) {
-    const back = this._ownsDialog();
-    this._dismissModal();
-    if (back) {
-      if (after) window.addEventListener("popstate", after, { once: true });
-      history.back();
-    } else after?.();
+    this._dialogs.close(after);
   }
 
   // ---------------------------------------------------------------- pools
@@ -1858,13 +1788,5 @@ class CompanionPanel extends HTMLElement {
   }
 }
 
-if (!customElements.get("companion-panel")) customElements.define("companion-panel", CompanionPanel);
-else {
-  // Companion was updated while this page was open. A browser cannot replace the panel it already has, and Home
-  // Assistant has taken the old one off the page by now, so load the page again. Not twice in a row, whatever happens.
-  const last = Number(sessionStorage.getItem("companion-reloaded")) || 0;
-  if (Date.now() - last > 30000) {
-    sessionStorage.setItem("companion-reloaded", String(Date.now()));
-    location.reload();
-  }
-}
+// If Companion was updated while this page was open, the page loads again (once): see defineOnce.
+defineOnce("companion-panel", CompanionPanel, "companion-reloaded");

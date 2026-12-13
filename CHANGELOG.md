@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.3.0
+
+- **The page is built on ha-panel-kit 0.1.0**, shared with the ESP32 RF integration: building elements, dialogs that Back closes, an address for every page (tabs included) and the reload after an update now come from the kit (`frontend/kit/`, `panel_kit.py`). Nothing changes in how the page looks or works; the tests check the kit copy is an unchanged release.
+
 ## 3.2.4
 
 - **Fixed: a bond's effect turned to "None" by itself.** Bulbs that report late (some say nothing during a fade, then report much later) were taken for a change by hand, and applying it copied the bulb's own effect, which is always none. Now, while an effect plays:
