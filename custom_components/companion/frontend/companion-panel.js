@@ -247,12 +247,36 @@ class CompanionPanel extends HTMLElement {
     }, 20000);
   }
   disconnectedCallback() { clearInterval(this._timer); this._timer = null; }
-  connectedCallback() { if (this._ready) this._startTimer(); }
+  connectedCallback() { if (this._ready) this._startTimer(); if (this._waiting) this._waitForHa(); }
 
-  ws(msg) { return this._hass.callWS(msg); }
-  async _loadPools() {
-    try { this._pools = await this.ws({ type: "companion/list", kind: "pool" }); } catch { this._pools = []; }
-    try { this._shapes = await this.ws({ type: "companion/list", kind: "shape" }); } catch { this._shapes = []; }
+  // Home Assistant rejects with plain objects, {code, message} or (connection lost) {error: {code, message}}:
+  // turned into real errors here, so every message shown has its text.
+  async ws(msg) {
+    try { return await this._hass.callWS(msg); } catch (e) {
+      const x = e?.error || e;
+      throw Object.assign(new Error(x?.message || (typeof x === "string" ? x : `Home Assistant did not answer (${x?.code ?? "no reason given"}).`)), { code: x?.code });
+    }
+  }
+  // Home Assistant is restarting: the connection is gone (3), or Companion is not loaded yet (unknown_command).
+  _haRestarting(e) {
+    return this._hass.connected === false || e?.code === 3 || e?.code === "unknown_command" || !["RUNNING", undefined].includes(this._hass.config?.state);
+  }
+  async _readPools() {
+    const [pools, shapes] = await Promise.all(["pool", "shape"].map((kind) => this.ws({ type: "companion/list", kind })));
+    this._pools = pools;
+    this._shapes = shapes;
+  }
+  // Keeps the pools it already has when Home Assistant does not answer.
+  async _loadPools() { try { await this._readPools(); } catch { /* the page shows why, and tries again */ } }
+  // Draws the page again as soon as Companion answers.
+  _waitForHa() {
+    clearTimeout(this._retry);
+    this._waiting = true;
+    this._retry = setTimeout(async () => {
+      if (!this.isConnected) return; // connectedCallback continues
+      try { await this._readPools(); } catch { if (this._waiting) this._waitForHa(); return; }
+      if (this._waiting) this._renderBody();
+    }, 2000);
   }
   _shape(id) { return (this._shapes || []).find((x) => x.id === id); }
   // The blueprint of the pools a "same type" pool holds (its first pool's blueprint).
@@ -317,7 +341,7 @@ class CompanionPanel extends HTMLElement {
   _fab() {
     const fab = (label, path, onclick) => el("button", { slot: "fab", class: "fab", onclick }, el("ha-svg-icon", { ".path": path }), label);
     if (this._editing && ["bond", "calibrate"].includes(this._editing.kind)) return null;  // these change right away
-    if (this._editing) return fab("Save", MDI.save, () => this._save());
+    if (this._editing) return fab("Save", MDI.save, () => this._save().catch((e) => this._toast(this._haRestarting(e) ? "Not saved: Home Assistant is restarting. Your changes are still here; save again in a moment." : `Not saved: ${e.message}`)));
     if (this._tab === "automations") return fab("New automation", MDI.plus, () => this._newAutomation());
     if (this._tab === "pools") return fab("New pool", MDI.plus, () => this._newPool());
     if (this._tab === "lights") {
@@ -332,8 +356,10 @@ class CompanionPanel extends HTMLElement {
 
   async _renderBody() {
     const body = this._body;
+    clearTimeout(this._retry);
+    this._waiting = false;
     this._bannerBox = el("div");
-    const view = el("div");
+    const view = this._view = el("div");
     body.replaceChildren(this._bannerBox, view);
     this._refreshBanners();
     try {
@@ -350,7 +376,11 @@ class CompanionPanel extends HTMLElement {
       else if (this._tab === "map") await this._map(view);
       else if (this._tab === "status") await this._status(view);
     } catch (e) {
-      view.replaceChildren(this._alert("error", `Something went wrong: ${e.message || e}`));
+      if (this._view !== view) return; // a newer draw has replaced this one
+      if (this._haRestarting(e)) {
+        view.replaceChildren(this._alert("info", "Home Assistant is restarting. This page comes back by itself."));
+        this._waitForHa();
+      } else view.replaceChildren(this._alert("error", `Something went wrong: ${e.message || e}`));
     }
   }
 
@@ -953,7 +983,7 @@ class CompanionPanel extends HTMLElement {
   }
 
   async _poolList(view) {
-    await this._loadPools();
+    await this._readPools();
     const items = this._poolTree();
     const shapeItems = (this._shapes || []).map((x) => this._item({ icon: MDI.pool, head: x.name, onclick: () => this._open("shape", x.id),
       end: x.broken ? null : el("ha-button", { appearance: "plain", size: "small", onclick: (e) => { e.stopPropagation(); this._newPoolFrom(x); } }, "New pool"),

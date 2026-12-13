@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.19
+
+- **Fixed: "Something went wrong: [object Object]" when Home Assistant restarts.** The panel now says Home Assistant is restarting and comes back by itself, without a page refresh. Other errors show their real text.
+- The Pools page no longer says there are no pools while Home Assistant restarts, and **Save** tells you when it could not save; what you were editing stays open.
+
 ## 3.0.18
 
 - **Fixed: "New automation" did nothing, and no automation could be opened.** The editor's toolbar used a button list before it existed, so the page failed to draw. New tests open every editor, so a page that cannot be drawn no longer gets released.

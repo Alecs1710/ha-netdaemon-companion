@@ -31,9 +31,9 @@ const pools = [plug("desk", "Desk"), plug("bed", "Bed"),
   { id: "plugs", name: "All plugs", same_type: true, include: [{ target: { pool_id: ["desk", "bed"] } }], exclude: [], member_of: [] }];
 const automation = { id: "a", name: "Night", enabled: true, dry_run: false, for_each: "plugs", triggers: [{ type: "interval", id: "tick", every: 60 }], conditions: [], actions: [{ type: "code", code: "return;" }] };
 
-async function panel() {
+async function panel(timers = { setTimeout, clearTimeout }) {
   let Panel;
-  const sandbox = { console, URL, Intl, setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {}, HTMLElement: Node, CustomEvent: class { constructor(type, o) { Object.assign(this, { type }, o); } },
+  const sandbox = { console, URL, Intl, ...timers, setInterval: () => 0, clearInterval() {}, HTMLElement: Node, CustomEvent: class { constructor(type, o) { Object.assign(this, { type }, o); } },
     document: { createElement: (t) => new Node(t), createTextNode: (t) => t, body: new Node("body"), querySelector: () => null },
     customElements: { get: () => class {}, define: (_, c) => { Panel = c; }, whenDefined: async () => {} }, navigator: {}, location: { pathname: "/companion" }, history: { pushState() {}, replaceState() {} } };
   sandbox.window = sandbox;
@@ -85,4 +85,50 @@ test("pools are listed inside the pool that contains them", async () => {
   [...p._body.all()].find((n) => n.tag === "ha-button" && n.text.includes("New Plug in All plugs")).click();
   assert.equal(p._editing.item.shape, "plug");
   assert.equal(p._editing.item.member_of.join(), "plugs");
+});
+
+for (const [why, error] of [["the connection is lost", { type: "result", success: false, error: { code: 3, message: "Connection lost" } }], ["Companion is not loaded yet", { code: "unknown_command", message: "Unknown command." }]]) {
+  for (const tab of ["automations", "pools", "lights", "timeline", "map", "status"]) {
+    test(`the ${tab} page waits for Home Assistant and comes back when ${why}`, async () => {
+      const retries = [];
+      const p = await panel({ setTimeout: (f) => retries.push(f), clearTimeout() {} });
+      const answer = p._hass.callWS;
+      p._tab = tab;
+      p._hass.callWS = async () => { throw error; };
+      p._render();
+      await settle();
+      assert.match(p._body.text, /Home Assistant is restarting/);
+      assert.equal(p._pools.length, 3); // what it knew is kept
+      await retries.pop()(); // still away: waits again
+      assert.match(p._body.text, /Home Assistant is restarting/);
+      p._hass.callWS = answer;
+      await retries.pop()();
+      await settle();
+      assert.doesNotMatch(p._body.text, /Home Assistant is restarting/);
+    });
+  }
+}
+
+test("other errors show their text", async () => {
+  const p = await panel();
+  p._tab = "automations";
+  p._hass.callWS = async () => { throw { error: { code: "home_assistant_error", message: "Disk is full" } }; };
+  p._render();
+  await settle();
+  assert.match(p._body.text, /Something went wrong: Disk is full/);
+});
+
+test("a save that fails during a restart says so and keeps the edit", async () => {
+  const p = await panel();
+  p._tab = "automations";
+  p._newAutomation();
+  await settle();
+  p._editing.item.name = "Mine";
+  const toasts = [];
+  p._toast = (m) => toasts.push(m);
+  p._hass.callWS = async () => { throw { error: { code: 3, message: "Connection lost" } }; };
+  [...p._root.all()].find((n) => n.attrs.slot === "fab").click();
+  await settle();
+  assert.match(toasts[0], /^Not saved: Home Assistant is restarting/);
+  assert.equal(p._editing.item.name, "Mine");
 });

@@ -109,7 +109,7 @@ class CompanionBondFeature extends HTMLElement {
     if (key === this._key) return;
     this._key = key;
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
-    const call = (service, data) => this._hass.callService("companion", service, data).catch((e) => alert(e.message));
+    const call = (service, data) => this._hass.callService("companion", service, data).catch((e) => alert(e?.error?.message || e?.message || e));
     const row = document.createElement("div");
     row.className = "row";
     if (mine?.bonded_with?.length) {
