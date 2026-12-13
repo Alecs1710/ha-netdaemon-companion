@@ -594,7 +594,7 @@ class CompanionPanel extends HTMLElement {
     const match = { name: "match", label: "Must match", required: true, selector: { select: { mode: "dropdown", options: [{ value: "any", label: "Any of them" }, { value: "all", label: "All of them" }] } } };
     const code = (label, helper) => [{ name: "label", label: "Description", selector: { text: {} } }, { name: "code", label, helper, selector: { text: { multiline: true } } }];
     if (key === "triggers") {
-      if (t === "state") return [type, ...target, { name: "attribute", label: "Attribute (optional)", helper: "Watch an attribute instead of the state, e.g. source or brightness.", selector: { text: {} } }, { type: "grid", name: "", schema: [{ name: "from", label: "From (optional)", selector: step.attribute ? { text: {} } : stateSel }, { name: "to", label: "To (optional)", selector: step.attribute ? { text: {} } : stateSel }] }, { name: "for", label: "And stays like that for (optional)", selector: { duration: {} } }];
+      if (t === "state") return [type, ...target, { name: "attribute", label: "Attribute (optional)", helper: "Watch an attribute instead of the state, e.g. source or brightness.", selector: { text: {} } }, { type: "grid", name: "", schema: [{ name: "from", label: "From (optional)", selector: step.attribute ? { text: {} } : stateSel }, { name: "to", label: "To (optional)", selector: step.attribute ? { text: {} } : stateSel }] }, { name: "for", label: "And stays like that for (optional)", selector: { duration: {} } }, { name: "on_return", label: "Also when it comes back", helper: "Also starts when it comes back from “unavailable” the same as it left, e.g. a laptop that was on battery, was off for hours and is still on battery.", selector: { boolean: {} } }];
       if (t === "sun") return [type, { name: "event", label: "At", required: true, selector: { select: { mode: "dropdown", options: [{ value: "sunrise", label: "Sunrise" }, { value: "sunset", label: "Sunset" }] } } }, { name: "offset", label: "Offset in minutes (optional)", helper: "Negative is before: -30 is half an hour before.", selector: { number: { mode: "box", step: 1 } } }];
       if (t === "event") return [type, { name: "event_type", label: "Event type", required: true, helper: "E.g. zha_event, mobile_app_notification_action, or your own.", selector: { text: {} } }, { name: "data", label: "Only when its data has (optional)", selector: { object: {} } }];
       if (t === "number") return [type, ...target, range, { name: "for", label: "For at least (optional)", selector: { duration: {} } }];
@@ -628,7 +628,7 @@ class CompanionPanel extends HTMLElement {
     const forText = durationText(s.for) ? ` for ${durationText(s.for)}` : "";
     const all = s.match === "all" ? "all of" : "any of";
     if (key === "triggers") return {
-      state: `When ${tt}${s.attribute ? `'s ${s.attribute}` : ""} changes${s.from ? ` from ${s.from}` : ""}${s.to ? ` to ${s.to}` : ""}${forText}`,
+      state: `When ${tt}${s.attribute ? `'s ${s.attribute}` : ""} changes${s.from ? ` from ${s.from}` : ""}${s.to ? ` to ${s.to}` : ""}${forText}${s.on_return ? ", or comes back" : ""}`,
       number: `When ${tt} goes ${range || "…"}${forText}`,
       time: `At ${timeText(s.at)}`, interval: `Every ${durationText(s.every) || "…"}`, startup: "When NetDaemon starts",
       sun: `At ${s.event || "sunset"}${s.offset ? ` (${Math.abs(s.offset) / 60} min ${s.offset < 0 ? "before" : "after"})` : ""}`,
@@ -808,7 +808,7 @@ class CompanionPanel extends HTMLElement {
       });
       const preview = ["state", "not_state", "number"].includes(step.type) ? el("p", { class: "preview", text: this._previewText(step.target) }) : null;
       const extra = [];
-      if (key === "triggers" && step.type === "state") extra.push(el("p", { class: "hint", text: "With several entities, any of them starts a run. Changes to or from “unavailable” / “unknown” are ignored unless you choose them in From or To." }));
+      if (key === "triggers" && step.type === "state") extra.push(el("p", { class: "hint", text: "With several entities, any of them starts a run. Becoming “unavailable” or “unknown” does not start a run, unless you choose them in From or To. When the entity comes back different from how it left, that counts as a change." }));
       if (step.type === "code") extra.push(el("p", { class: "hint", text: "Only C# needs NetDaemon to restart (and compile) when you apply it; everything else applies within seconds. NetDaemon compiles all C# together: a mistake stops all automations until it is fixed, and Companion shows the error at the top. In long loops, use “await run.Wait(...)” or check “run.Alive”, so Stop and the kill switch can end them." }));
       const nestedBox = el("div");
       const drawNested = () => {

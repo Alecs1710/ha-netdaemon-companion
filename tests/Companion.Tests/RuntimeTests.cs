@@ -59,7 +59,7 @@ internal sealed class TestAutomation : CompanionAutomation
         triggers(this);
     }
 
-    public void State(string e, string? from = null, string? to = null, TimeSpan? forTime = null) => WhenState(e, from, to, forTime);
+    public void State(string e, string? from = null, string? to = null, TimeSpan? forTime = null, bool onReturn = false) => WhenState(e, from, to, forTime, onReturn);
     public void StateOf(Target t, string? from = null, string? to = null, TimeSpan? forTime = null) => WhenState(t, from, to, forTime);
     public void Number(string e, double? above = null, double? below = null, TimeSpan? forTime = null) => WhenNumber(e, above, below, forTime);
     public void Time(int h, int m) => AtTime(h, m);
@@ -123,6 +123,61 @@ public class RuntimeTests
         _home.Set("sensor.zigbee", "ok");
         _home.Set("sensor.zigbee", "unavailable");
         Assert.Single(_home.Calls);
+    }
+
+    [Fact]
+    public void What_changed_while_an_entity_was_unavailable_is_a_change()
+    {
+        using var a = Build(t => t.State("sensor.laptop", from: "Online", to: "Offline"));
+        _home.Set("sensor.laptop", "unavailable");
+        _home.Set("sensor.laptop", "Offline");
+        Assert.Empty(_home.Calls); // what it was before is not known
+        _home.Set("sensor.laptop", "Online");
+        _home.Set("sensor.laptop", "unavailable");
+        _home.Set("sensor.laptop", "unknown");
+        Assert.Empty(_home.Calls);
+        _home.Set("sensor.laptop", "Offline");
+        Assert.Single(_home.Calls);
+        Assert.Equal("sensor.laptop: Online → Offline (back from unknown)", _sink.Records[0].Text);
+        _home.Set("sensor.laptop", "unavailable");
+        _home.Set("sensor.laptop", "Offline");
+        Assert.Single(_home.Calls); // the same as it left
+    }
+
+    [Fact]
+    public void Coming_back_can_count_as_a_change_by_itself()
+    {
+        using var a = Build(t => t.State("sensor.laptop", to: "Offline", onReturn: true));
+        _home.Set("sensor.laptop", "unavailable");
+        _home.Set("sensor.laptop", "Offline");
+        Assert.Single(_home.Calls); // also when what it was is not known
+        _home.Set("sensor.laptop", "unavailable");
+        _home.Set("sensor.laptop", "Offline");
+        Assert.Equal(2, _home.Calls.Count);
+        _home.Set("sensor.laptop", "unavailable");
+        _home.Set("sensor.laptop", "Online");
+        Assert.Equal(2, _home.Calls.Count); // not the state it waits for
+    }
+
+    [Fact]
+    public void A_wait_starts_again_after_a_short_dropout()
+    {
+        using var a = Build(t => t.State("binary_sensor.motion", to: "off", forTime: TimeSpan.FromMinutes(10)));
+        _home.Set("binary_sensor.motion", "on");
+        _home.Set("binary_sensor.motion", "off");
+        _clock.AdvanceBy(TimeSpan.FromMinutes(5));
+        _home.Set("binary_sensor.motion", "unavailable");
+        _clock.AdvanceBy(TimeSpan.FromMinutes(20));
+        Assert.Empty(_home.Calls); // nobody knows whether it stayed off
+        _home.Set("binary_sensor.motion", "off");
+        _clock.AdvanceBy(TimeSpan.FromMinutes(9));
+        Assert.Empty(_home.Calls);
+        _clock.AdvanceBy(TimeSpan.FromMinutes(2));
+        Assert.Single(_home.Calls);
+        _home.Set("binary_sensor.motion", "unavailable");
+        _home.Set("binary_sensor.motion", "off");
+        _clock.AdvanceBy(TimeSpan.FromMinutes(20));
+        Assert.Single(_home.Calls); // it had already run for this one
     }
 
     [Fact]

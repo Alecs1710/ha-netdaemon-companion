@@ -46,6 +46,16 @@ class ValidateTests(unittest.TestCase):
 
 
 class ModelTests(unittest.TestCase):
+    def test_on_return_reaches_the_runtime(self):
+        def trigger(**extra):
+            d = generator.normalize({"name": "T", "triggers": [{"type": "state", "target": {"entity_id": ["sensor.laptop"]}, "to": "Offline", **extra}],
+                                     "actions": [{"type": "delay", "seconds": 1}]})
+            self.assertEqual(generator.validate(d, set()), [])
+            return generator.model_automation(d)["triggers"][0]
+        self.assertTrue(trigger(on_return=True)["on_return"])
+        self.assertNotIn("on_return", trigger(on_return=False))
+        self.assertNotIn("on_return", trigger())  # what is already saved does not show up as changed
+
     def test_trigger_names_reach_the_runtime(self):
         a = {"name": "Named", "triggers": [{"type": "interval", "every": 60, "id": " tick "}, {"type": "interval", "every": 90}],
              "actions": [{"type": "delay", "seconds": 1}]}

@@ -171,46 +171,80 @@ public abstract class CompanionAutomation : IDisposable
 
     /// <summary>
     /// Fires when <paramref name="entity"/> changes state, optionally only from/to given states and only
-    /// once it has stayed in the new state for <paramref name="forTime"/>. Changes to or from
-    /// "unavailable"/"unknown" are ignored unless <paramref name="from"/> or <paramref name="to"/> name them.
+    /// once it has stayed in the new state for <paramref name="forTime"/>.
+    /// Going "unavailable"/"unknown" is not a change, unless <paramref name="from"/> or <paramref name="to"/> name
+    /// them. What changed meanwhile is: an entity that was off, went missing and comes back on went from off to on.
+    /// With <paramref name="onReturn"/>, coming back counts as a change whatever it was before.
     /// </summary>
-    protected void WhenState(string entity, string? from = null, string? to = null, TimeSpan? forTime = null) =>
-        WhenState(Target.Entity(entity), from, to, forTime);
+    protected void WhenState(string entity, string? from = null, string? to = null, TimeSpan? forTime = null, bool onReturn = false) =>
+        WhenState(Target.Entity(entity), from, to, forTime, onReturn: onReturn);
 
-    /// <summary>Like <see cref="WhenState(string, string?, string?, TimeSpan?)"/> for any entity in a target (each has its own timer).</summary>
-    protected void WhenState(Target target, string? from = null, string? to = null, TimeSpan? forTime = null, string? attribute = null)
+    /// <summary>Like <see cref="WhenState(string, string?, string?, TimeSpan?, bool)"/> for any entity in a target (each has its own timer).</summary>
+    protected void WhenState(Target target, string? from = null, string? to = null, TimeSpan? forTime = null, string? attribute = null, bool onReturn = false)
     {
         var triggerId = NextTriggerId;
         var pendings = new Dictionary<string, IDisposable>(StringComparer.Ordinal);
+        var away = new Dictionary<string, (string? Value, bool Waiting)>(StringComparer.Ordinal); // what entities that went missing were
+        var namesMissing = (from is not null && IsMissing(from)) || (to is not null && IsMissing(to));
+        bool Cancel(string entity)
+        {
+            if (!pendings.Remove(entity, out var old))
+            {
+                return false;
+            }
+
+            old.Dispose();
+            return true;
+        }
+
         Subscribe(Home.StateChanges
             .Where(c => Covers(target, c.EntityId))
             .Subscribe(c =>
             {
                 var entity = c.EntityId;
                 var (oldValue, newValue) = attribute is null ? (c.Old, c.New) : c.Attribute(attribute);
-                if (oldValue == newValue)
+                var returned = false; // it comes back, and that alone counts
+                var back = "";
+                if (!namesMissing && IsMissing(c.New))
+                {
+                    var waiting = Cancel(entity);
+                    if (!IsMissing(c.Old))
+                    {
+                        away[entity] = (oldValue, waiting);
+                    }
+
+                    return;
+                }
+
+                if (!namesMissing && IsMissing(c.Old))
+                {
+                    var known = away.Remove(entity, out var before);
+                    if (known)
+                    {
+                        oldValue = before.Value;
+                    }
+                    else if (attribute is null && !onReturn)
+                    {
+                        return; // what it was before is not known
+                    }
+
+                    // Back as it was in the middle of a "stays like that for": that starts again.
+                    returned = onReturn || (before.Waiting && oldValue == newValue);
+                    back = $" (back from {c.Old ?? "missing"})";
+                }
+
+                if (oldValue == newValue && !returned)
                 {
                     return;
                 }
 
-                if (pendings.Remove(entity, out var old))
-                {
-                    old.Dispose();
-                }
-
-                var involvesMissing = attribute is null ? IsMissing(c.Old) || IsMissing(c.New) : IsMissing(c.New);
-                var namesMissing = (from is not null && IsMissing(from)) || (to is not null && IsMissing(to));
-                if (involvesMissing && !namesMissing)
+                Cancel(entity);
+                if ((from is not null && oldValue != from && !returned) || (to is not null && newValue != to))
                 {
                     return;
                 }
 
-                if ((from is not null && oldValue != from) || (to is not null && newValue != to))
-                {
-                    return;
-                }
-
-                var what = $"{entity}{(attribute is null ? "" : "." + attribute)}: {oldValue ?? "?"} → {newValue ?? "?"}";
+                var what = $"{entity}{(attribute is null ? "" : "." + attribute)}: {(IsMissing(oldValue) ? "?" : oldValue)} → {newValue ?? "?"}{back}";
                 if (forTime is { } wait)
                 {
                     pendings[entity] = Timer($"state:{entity}:{attribute}", what, wait, () =>

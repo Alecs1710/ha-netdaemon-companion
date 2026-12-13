@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.2.0
+
+- **Nothing is missed while a device is unavailable.** State triggers used to ignore every change to or from "unavailable" / "unknown", so a door that opened, or a laptop that was unplugged, while its sensor was away started nothing. Now what it shows when it comes back is compared with what it showed before: different is a change (with From and To as usual), the same is not.
+- **New option on state triggers: "Also when it comes back".** Starts a run when the entity comes back, even if it is the same as before. In YAML: `on_return: true`.
+- **"And stays like that for" survives a short dropout.** If the entity was unavailable in the middle of the wait and comes back the same, the wait starts again instead of being dropped for good.
+- Becoming unavailable still starts nothing by itself, unless you choose it in From or To. What changed while NetDaemon itself was restarting cannot be compared; "Also when it comes back" does cover an entity that comes back after that.
+- The first apply after this update restarts NetDaemon (new runtime).
+
 ## 3.1.0
 
 - **No more separate helpers for pools:** a blueprint slot can now be **an entity Companion makes**: a choice (select), a number, an on/off switch or a text to show. Every pool made from the blueprint gets its own, **on the device the pool is about** (a plug's mode is on the plug, a phone's charge limit on the phone), the way Companion lights sit on their lamp. They follow the device, keep their value after a restart, and go away with the pool. A pool can still use an entity of its own for such a slot.

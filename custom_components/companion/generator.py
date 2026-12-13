@@ -826,6 +826,8 @@ def _model_steps(steps, key, reads, writes):
                 m["every"] = seconds(st["every"])
             if kind == "state" and st.get("attribute"):
                 m["attribute"] = str(st["attribute"])
+            if kind == "state" and _truthy(st.get("on_return")):
+                m["on_return"] = True  # coming back from unavailable counts as a change, whatever it was before
             if kind == "sun":
                 m["event"] = st["event"]
                 m["offset"] = float(st.get("offset") or 0)

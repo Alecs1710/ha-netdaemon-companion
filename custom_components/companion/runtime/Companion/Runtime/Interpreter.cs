@@ -50,7 +50,7 @@ public sealed class ModelAutomation : CompanionAutomation
         switch (Model.Str(t, "type"))
         {
             case "state":
-                WhenState(Model.Target(t, "target"), Model.Str(t, "from"), Model.Str(t, "to"), forTime, Model.Str(t, "attribute"));
+                WhenState(Model.Target(t, "target"), Model.Str(t, "from"), Model.Str(t, "to"), forTime, Model.Str(t, "attribute"), Model.Bool(t, "on_return"));
                 break;
             case "sun":
                 AtSun(Model.Str(t, "event") != "sunset", TimeSpan.FromSeconds(Model.Num(t, "offset") ?? 0));

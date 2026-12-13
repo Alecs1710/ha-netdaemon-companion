@@ -34,7 +34,9 @@ Companion add-on and remove this repository from the add-on store's repositories
 - **Automations:** create, edit, pause and delete automations. New ones start in **dry run**:
   they show in the Timeline what they would do without doing it. Untick it when you trust them.
   - Triggers: state or attribute change (from/to, "stays for"), number above/below, time of day,
-    sunrise/sunset (with offset), Home Assistant event, repeat, NetDaemon start.
+    sunrise/sunset (with offset), Home Assistant event, repeat, NetDaemon start. A device that was
+    unavailable and comes back different counts as a change; **Also when it comes back** starts a run
+    even if it is the same as before.
   - Conditions: state, number (any of / all of), time window, C# expression.
   - Actions: any Home Assistant action, wait, **wait until** (with a time limit), **repeat** (forever,
     while, until, N times), **if / else**, **stop here**, C# code.

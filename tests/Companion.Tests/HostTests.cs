@@ -279,6 +279,24 @@ public class HostTests : IDisposable
     }
 
     [Fact]
+    public void An_attribute_keeps_its_value_over_a_dropout_and_on_return_comes_from_the_model()
+    {
+        var path = Model(new { pools = Array.Empty<object>(), automations = new[] {
+            Auto("attr", [new { type = "state", target = new { entity_id = new[] { "media_player.tv" } }, attribute = "source" }], [TurnOffHall]),
+            Auto("back", [new { type = "state", target = new { entity_id = new[] { "sensor.laptop" } }, to = "Offline", on_return = true }], [TurnOffHall]) } });
+        using var host = new CompanionHost(_home, _clock, null, null, path, _hub);
+        JsonElement Attrs(string source) => JsonDocument.Parse($"{{\"source\":\"{source}\"}}").RootElement;
+        _home.Changes(new StateChangeInfo("media_player.tv", "on", "unavailable", Attrs("HDMI 1"), null));
+        _home.Changes(new StateChangeInfo("media_player.tv", "unavailable", "on", null, Attrs("HDMI 1")));
+        Assert.Empty(_home.Calls);
+        _home.Changes(new StateChangeInfo("media_player.tv", "on", "unavailable", Attrs("HDMI 1"), null));
+        _home.Changes(new StateChangeInfo("media_player.tv", "unavailable", "on", null, Attrs("HDMI 2")));
+        Assert.Single(_home.Calls);
+        _home.Changes(new StateChangeInfo("sensor.laptop", "unavailable", "Offline"));
+        Assert.Equal(2, _home.Calls.Count);
+    }
+
+    [Fact]
     public void The_generated_sample_model_loads()
     {
         if (Environment.GetEnvironmentVariable("COMPANION_GENERATED") is not { Length: > 0 } generated)
