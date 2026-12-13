@@ -256,6 +256,29 @@ test("opening an item pushes a page, and the editor arrow and Forward traverse i
   assert.equal(p._editing.originalId, "desk");
 });
 
+test("tab clicks add a page, so Back returns to the tab before", async () => {
+  const p = await panel(undefined, "/automations");
+  const { history, location } = p.browser;
+  const click = (href, extra = {}) => {
+    const e = { type: "click", button: 0, defaultPrevented: false, stopped: false, ...extra,
+      composedPath: () => [{ tagName: "HA-TAB", getAttribute: () => null }, { tagName: "A", getAttribute: (k) => (k === "href" ? href : null) }],
+      preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; } };
+    p.shadowRoot.on.click.forEach((f) => f(e));
+    return e;
+  };
+  const e = click("/companion/pools");
+  assert.ok(e.defaultPrevented && e.stopped); // Home Assistant's own (replacing) navigation does not run
+  await assertDrawn(p);
+  assert.equal(location.pathname, "/companion/pools");
+  assert.equal(p._tab, "pools");
+  history.back();
+  await assertDrawn(p);
+  assert.equal(location.pathname, "/companion/automations");
+  assert.equal(p._tab, "automations");
+  assert.equal(click("/companion/pools", { ctrlKey: true }).defaultPrevented, false); // a browser tab, as usual
+  assert.equal(click("/config/dashboard").defaultPrevented, false); // not one of Companion's tabs
+});
+
 test("route changes within a tab open and close editors and ignore late answers", async () => {
   const p = await panel();
   const route = (path) => { p.route = { prefix: "/custom", path }; };

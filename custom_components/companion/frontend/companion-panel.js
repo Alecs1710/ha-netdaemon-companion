@@ -209,6 +209,19 @@ class CompanionPanel extends HTMLElement {
       if (this._route?.path === "/lights/calibration" && location.pathname === this._route.prefix + this._route.path) this.route = this._route;
     };
     this._onKey = (e) => { if (e.key === "Escape" && this._modalEl) this._closeModal(); };
+    // Home Assistant's tab bar replaces the history entry, so Back would skip tabs: switch tabs here instead, as a
+    // new page. Ctrl-, Shift- and middle-clicks still open a browser tab as usual.
+    this.shadowRoot.addEventListener("click", (e) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const prefix = this._route?.prefix || "/companion";
+      const link = e.composedPath().find((n) => n?.tagName === "A" && n.getAttribute("href"));
+      const href = link?.getAttribute("href") || "";
+      const tab = href.startsWith(prefix + "/") ? href.slice(prefix.length + 1) : null;
+      if (!tab || !TABS.some(([t]) => t === tab)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (this._route?.path !== "/" + tab) this._navigate("/" + tab);
+    }, true);
     this._pools = [];
     this._live = new Set(); // elements that need .hass updates
   }

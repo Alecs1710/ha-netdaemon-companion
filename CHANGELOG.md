@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.2.3
+
+- **Fixed: Back skipped the tabs.** Switching between Automations, Pools, Lights, Timeline, Map and Status now adds a page to the browser's history, so Back and Forward go through them (Home Assistant's tab bar replaced the page instead).
+
 ## 3.2.2
 
 - The browser's Back and Forward buttons move between the Companion page's pages and close dialogs.
