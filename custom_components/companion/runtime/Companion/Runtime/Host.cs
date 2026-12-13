@@ -120,7 +120,7 @@ public sealed class CompanionHost : IDisposable
     {
         var pools = Model.Items(model, "pools").Select(p => (
             Model.Str(p, "id") ?? "",
-            new PoolDefinition(Model.Str(p, "name") ?? "", Model.Items(p, "include").Select(Model.Target).ToList(), Model.Items(p, "exclude").Select(Model.Target).ToList())));
+            new PoolDefinition(Model.Str(p, "name") ?? "", Model.Items(p, "include").Select(Model.Target).ToList(), Model.Items(p, "exclude").Select(Model.Target).ToList()) { Slots = Model.Slots(p) }));
         Pools.Define(pools);
         _killAll = Model.Str(model, "kill_all");
 

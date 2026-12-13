@@ -373,6 +373,8 @@ class Bond:
     def _send(self, entity_id: str, look: dict, transition: float | None = None) -> None:
         if entity_id in self.hub.calibrating:
             return
+        if self._fx and self.hub.driver(entity_id).stuck:
+            return
         self.hub.driver(entity_id).send(self.transform.to_member(look, entity_id), transition)
         if self._fx:
             self.frames[entity_id] = look  # in the bond's terms, so bonded lights show the same colour

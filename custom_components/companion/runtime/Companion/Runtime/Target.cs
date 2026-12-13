@@ -59,6 +59,9 @@ public sealed record EntityInfo(string Id, string? Area, string? Device, string?
 public sealed record PoolDefinition(string Name, IReadOnlyList<Target> Include, IReadOnlyList<Target> Exclude)
 {
     public PoolDefinition(string name, Target include) : this(name, [include], []) { }
+
+    /// <summary>For a pool made from a blueprint: slot name to entity id (or "pool:id").</summary>
+    public IReadOnlyDictionary<string, string> Slots { get; init; } = new Dictionary<string, string>();
 }
 
 /// <summary>
@@ -95,6 +98,10 @@ public static partial class Pools
         var home = _home ?? throw new InvalidOperationException("Pools are available once an automation has started.");
         return TargetResolver.Resolve(Target.Of(pools: [poolId]), home);
     }
+
+    /// <summary>A slot of any pool made from a blueprint, for C# blocks: <c>Pools.Slot("desk_plug", "power")</c>; null if unset.</summary>
+    public static string? Slot(string poolId, string name) =>
+        Definitions.TryGetValue(poolId, out var pool) && pool.Slots.TryGetValue(name, out var v) ? v : null;
 
     internal static void Use(IHome home) => _home ??= home;
 

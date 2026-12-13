@@ -5,7 +5,7 @@ import sys
 
 import yaml
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "custom_components" / "companion"))
+sys.path.append(str(pathlib.Path(__file__).resolve().parents[2] / "custom_components" / "companion"))
 import generator  # noqa: E402
 
 out = pathlib.Path(sys.argv[1])
@@ -28,6 +28,7 @@ for p in pools:
     if problems:
         sys.exit(f"pool {p['id']}: {problems}")
 automations = []
+pools = [generator.fill_linked(p, shapes) for p in pools]
 for sample in sorted(samples.glob("*.yaml")):
     defn = yaml.safe_load(sample.read_text(encoding="utf-8"))
     problems = generator.validate(defn, pool_ids, slots_of)

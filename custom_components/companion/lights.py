@@ -29,6 +29,7 @@ from . import effects as fx
 
 _LOGGER = logging.getLogger(__name__)
 ECHO_SECONDS = 2.5  # reports this soon after Companion's command are the device answering it
+STUCK_SECONDS = 3.0  # a light that has not answered for this long gets no more effect frames until it does
 DEFAULT_SETTINGS = {
     "pace": 0.5, "hide_originals": False, "original_suffix": "(base)",
     # Bonding: whose mode a bond keeps (ask, the newest member's, or the group's) and what new bonds start with.
@@ -48,6 +49,8 @@ class Driver:
         self._outbox: tuple[dict, float | None] | None = None
         self._sender: asyncio.Task | None = None
         self._last = 0.0
+        self._calls: dict[asyncio.Task, float] = {}  # commands the light has not answered yet, and when they were sent
+        self._failing = False
         self.effect: str | None = None  # a Companion effect running on this light alone
         self.effect_base: dict = {}  # the look it plays around (its brightness is the effect's peak)
         self.resume: str | None = None  # the effect it had when turned off: it comes back when turned on
@@ -87,8 +90,16 @@ class Driver:
             self._last = time.monotonic()
             await self._call(look, transition)
 
+    @property
+    def stuck(self) -> bool:
+        """The light has not answered a command for a while: more effect frames would only pile up behind it."""
+        return any(time.monotonic() - sent > STUCK_SECONDS for sent in self._calls.values())
+
     async def _call(self, look: dict, transition: float | None) -> None:
         st = self.hass.states.get(self.entity_id)
+        if st is None or st.state == "unavailable":
+            self._last_sent = None  # back again, it gets the whole look
+            return
         is_on = st is not None and st.state == "on"
         if look.get("on") and is_on and self._last_sent and self._last_sent.get("on"):
             delta: dict = {"on": True}
@@ -108,10 +119,21 @@ class Driver:
         self._last_sent = dict(look) if look.get("on") else None
         context = Context()
         self.ours.append(context.id)
+        task = self.hass.async_create_background_task(
+            self._deliver(domain, service, {"entity_id": self.entity_id, **data}, context), f"companion command {self.entity_id}")
+        self._calls[task] = time.monotonic()
+        task.add_done_callback(lambda t: self._calls.pop(t, None))
+
+    async def _deliver(self, domain: str, service: str, data: dict, context: Context) -> None:
         try:
-            await self.hass.services.async_call(domain, service, {"entity_id": self.entity_id, **data}, blocking=False, context=context)
+            await self.hass.services.async_call(domain, service, data, blocking=True, context=context)
         except Exception as e:  # noqa: BLE001 - one failing light must not stop the others
-            _LOGGER.warning("Companion could not send to %s: %s", self.entity_id, e)
+            self._last_sent = None
+            if not self._failing:  # once, not for every frame of an effect
+                _LOGGER.warning("Companion could not send to %s: %s", self.entity_id, e)
+            self._failing = True
+        else:
+            self._failing = False
 
     def is_echo(self, context, actual: dict) -> bool:
         """Whether a state change is Companion's own command or the device reporting it back."""
@@ -205,8 +227,9 @@ class Driver:
             look, t, transition = player.next()
             t = max(t, self.hub.pace)
             tr = round(min(transition * 1.05, t + 0.15), 2) if transition else None
-            self.send(look, tr)
-            self.hub.frame_shown(self.entity_id)
+            if not self.stuck:
+                self.send(look, tr)
+                self.hub.frame_shown(self.entity_id)
             next_at += t
             wait = next_at - time.monotonic()
             if wait > 0:

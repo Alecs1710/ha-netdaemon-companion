@@ -4,3 +4,5 @@ slots:
   - {name: switch, label: Switch, domain: [switch, light]}
   - {name: power, label: Power, domain: [sensor], device_class: [power]}
   - {name: energy, label: Energy, domain: [sensor], device_class: [energy], required: false}
+  - {name: mode, label: Mode, make: select, options: [Smart, Manual], on: switch}
+  - {name: device, label: Device, make: sensor, on: switch}

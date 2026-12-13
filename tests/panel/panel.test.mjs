@@ -132,3 +132,51 @@ test("a save that fails during a restart says so and keeps the edit", async () =
   assert.match(toasts[0], /^Not saved: Home Assistant is restarting/);
   assert.equal(p._editing.item.name, "Mine");
 });
+
+const change = (form, value) => form.dispatchEvent({ type: "value-changed", detail: { value: { ...form.data, ...value } }, stopPropagation() {} });
+const fields = (form) => form.schema.flatMap((x) => x.schema || [x]).map((x) => x.name);
+const slotForms = (p) => [...p._body.all()].filter((n) => n.tag === "ha-form" && fields(n).includes("kind"));
+
+test("a blueprint slot can be an entity Companion makes, on another slot's device", async () => {
+  const p = await panel();
+  p._tab = "pools";
+  await p._open("shape", "plug");
+  await assertDrawn(p);
+  [...p._body.all()].find((n) => n.tag === "ha-button" && n.text.includes("Add slot")).click();
+  change(slotForms(p)[1], { name: "mode", label: "Mode", kind: "made" });
+  assert.deepEqual({ ...p._editing.item.slots[1] }, { name: "mode", label: "Mode", required: false, make: "switch", on: "switch" });
+  change(slotForms(p)[1], { make: "number" });
+  assert.equal(fields(slotForms(p)[1]).slice(-7).join(), "on,min,max,step,default,unit,icon");
+  assert.equal(p._editing.item.slots[1].max, 100);
+  change(slotForms(p)[1], { make: "select" });
+  assert.equal(p._editing.item.slots[1].max, undefined); // settings of another kind do not stay
+  change(slotForms(p)[1], { options: ["Auto", "Off"] });
+  change(slotForms(p)[1], { default: "Off" });
+  change(slotForms(p)[1], { options: ["Auto"] });
+  assert.equal(p._editing.item.slots[1].default, undefined);
+  // Renaming the other slot (through an empty name, as when typing) keeps them together.
+  change(slotForms(p)[0], { name: "" });
+  change(slotForms(p)[0], { name: "plug" });
+  assert.equal(p._editing.item.slots[1].on, "plug");
+  assert.equal(slotForms(p)[1].data.on, "plug");
+  await assertDrawn(p);
+});
+
+test("a pool shows the entities Companion made for it, and leaves them out of what is saved", async () => {
+  const p = await panel();
+  const made = { name: "mode", label: "Mode", required: false, make: "select", on: "switch", options: ["Auto"] };
+  p._shapes = structuredClone(shapes);
+  p._shapes[0].slots.push(made);
+  p._pools = structuredClone(pools);
+  p._pools.find((x) => x.id === "desk").linked = { mode: "select.desk_mode" };
+  assert.equal([...p._resolvePool(p._pools.find((x) => x.id === "plugs"))].join(), "select.desk_mode,switch.bed,switch.desk");
+  p._tab = "pools";
+  p._editing = { kind: "pool", originalId: "desk", problems: [], item: structuredClone(pools[0]) };
+  p._render();
+  await assertDrawn(p);
+  const slot = [...p._body.all()].filter((n) => n.tag === "ha-form").flatMap((f) => f.schema).find((x) => x.name === "mode");
+  assert.ok(!slot.required);
+  assert.match(slot.helper, /on the device of Switch \(now select\.desk_mode\)/);
+  assert.ok([...p._body.all()].some((n) => n.text.includes("select.desk_mode")));
+  assert.ok(!JSON.stringify(p._editing.item).includes("select.desk_mode"));
+});

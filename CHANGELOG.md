@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.1.0
+
+- **No more separate helpers for pools:** a blueprint slot can now be **an entity Companion makes**: a choice (select), a number, an on/off switch or a text to show. Every pool made from the blueprint gets its own, **on the device the pool is about** (a plug's mode is on the plug, a phone's charge limit on the phone), the way Companion lights sit on their lamp. They follow the device, keep their value after a restart, and go away with the pool. A pool can still use an entity of its own for such a slot.
+- **C#:** `Pools.Slot("desk_plug", "power")` reads a slot of any pool, and `run.Set(entity, value)` changes a select, number, switch, text, their helpers, or a text Companion made. Outside C#, the new action `companion.set_value` changes such a text.
+- **Effects wait for a light that stops answering** instead of sending it more and more commands. They go on when it answers again.
+- The first apply after this update restarts NetDaemon (new runtime). Pools made from a blueprint are listed as changed: their slots are now part of what NetDaemon reads.
+
 ## 3.0.19
 
 - **Fixed: "Something went wrong: [object Object]" when Home Assistant restarts.** The panel now says Home Assistant is restarting and comes back by itself, without a page refresh. Other errors show their real text.
@@ -90,7 +97,7 @@
 
 ## 3.0.2
 
-- **Companion lights are named after their light** ("VARMBLIXT (Companion)") and sit on the bulb's own device. They were all called "Companion Companion" on a "Companion" device.
+- **Companion lights are named after their light** ("Desk lamp (Companion)") and sit on the bulb's own device. They were all called "Companion Companion" on a "Companion" device.
 - **The Companion bond tile feature uses Home Assistant's own controls:** the same dropdown and button as other tile features.
 
 ## 3.0.1

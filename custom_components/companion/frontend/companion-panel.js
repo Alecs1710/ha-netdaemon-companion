@@ -49,6 +49,10 @@ const SECTIONS = [
   ["conditions", "Conditions", "Optional. All of these must be true, or the run stops.", "Add condition", MDI.condition],
   ["actions", "Actions", "Done in order.", "Add action", MDI.action],
 ];
+// What Companion can make for a blueprint's slot, the settings each kind has, and what may stand in for it.
+const MADE = [["select", "A choice (select)"], ["number", "A number"], ["switch", "An on/off switch"], ["sensor", "A text to show (sensor)"]];
+const MADE_FIELDS = { select: ["options", "default"], number: ["min", "max", "step", "unit", "default"], switch: ["default"], sensor: ["default"] };
+const MADE_DOMAINS = { select: ["select", "input_select"], number: ["number", "input_number"], switch: ["switch", "input_boolean"], sensor: ["sensor", "input_text"] };
 const TARGET_KEYS = ["entity_id", "device_id", "area_id", "floor_id", "label_id"];
 const BOND_MODES = [["mirror", "Mirror: all at once"], ["wave", "Wave: one after another"], ["random", "Random delay: each at its own moment"], ["independent", "Independent: effects run separately on each"]];
 const BOND_MANUAL = [["ask", "Ask (phone notification and here)"], ["apply", "Apply it to all"], ["keep", "Keep it until the bond changes"], ["snap", "Undo it (back to the bond)"], ["leave", "That light leaves the bond"]];
@@ -535,7 +539,9 @@ class CompanionPanel extends HTMLElement {
   }
   // A pool is what its "include" rows cover minus what its "exclude" rows cover.
   _resolvePool(pool, path = new Set()) {
-    const slots = Object.values(pool.slots || {}).filter(Boolean);
+    const known = this._pools.find((x) => x.id === pool.id);
+    // The entities Companion makes for it count too, unless the pool names its own.
+    const slots = Object.values({ ...(known?.shape === pool.shape ? known?.linked : null), ...pool.slots }).filter(Boolean);
     const slotRow = slots.length ? [{ target: { entity_id: slots.filter((v) => !v.startsWith("pool:")), pool_id: slots.filter((v) => v.startsWith("pool:")).map((v) => v.slice(5)) } }] : [];
     const rows = (key) => new Set([...(key === "include" ? slotRow : []), ...(pool[key] || [])].flatMap((r) => this._resolveRow(r, path)));
     const left = rows("exclude");
@@ -1044,27 +1050,62 @@ class CompanionPanel extends HTMLElement {
       sh.name = v.name; sh.id = v.id; details.data = v;
     });
     const box = el("div", { class: "rows" });
-    const draw = () => box.replaceChildren(...sh.slots.map((slot, i) => {
-      const kind = slot.shape ? "pool" : "entity";
-      const f = this._form([
-        { type: "grid", name: "", schema: [
-          { name: "name", label: "Name (used in automations and C#)", required: true, selector: { text: {} } },
-          { name: "label", label: "Label", selector: { text: {} } }] },
-        { name: "kind", label: "Holds", required: true, selector: { select: { mode: "dropdown", options: [{ value: "entity", label: "One entity" }, ...(shapes.length ? [{ value: "pool", label: "A pool made from another blueprint" }] : [])] } } },
-        ...(kind === "pool" ? [{ name: "shape", label: "Blueprint", required: true, selector: { select: { mode: "dropdown", options: shapes } } }] : [
-          { name: "domain", label: "Of kind (optional)", selector: { select: { multiple: true, custom_value: true, mode: "dropdown", options: domains } } },
-          { name: "device_class", label: "Device class (optional)", helper: "E.g. power, energy, battery, motion.", selector: { select: { multiple: true, custom_value: true, mode: "dropdown", options: classes } } }]),
-        { name: "required", label: "Required", selector: { boolean: {} } },
-      ], { ...slot, kind, required: slot.required !== false }, (v) => {
-        const redraw = v.kind !== kind;
+    // An entity Companion makes: its kind, the slot whose device it goes on, and its settings.
+    const madeFields = (slot) => [
+      { name: "make", label: "What Companion makes", required: true, selector: { select: { mode: "dropdown", options: MADE.map(([value, label]) => ({ value, label })) } } },
+      { name: "on", label: "On the device of", selector: { select: { mode: "dropdown", options: sh.slots.filter((x) => x.name && !x.make && !x.shape).map((x) => ({ value: x.name, label: x.label || x.name })) } } },
+      ...(slot.make === "select" ? [
+        { name: "options", label: "Options", helper: "Type each one and press Enter.", required: true, selector: { select: { multiple: true, custom_value: true, mode: "dropdown", options: (slot.options || []).map((x) => ({ value: x, label: x })) } } },
+        { name: "default", label: "Start value (optional)", selector: { select: { mode: "dropdown", options: (slot.options || []).map((x) => ({ value: x, label: x })) } } }] : []),
+      ...(slot.make === "number" ? [
+        { type: "grid", name: "", schema: [["min", "Lowest"], ["max", "Highest"], ["step", "Step"], ["default", "Start value (optional)"]].map(([name, label]) => ({ name, label, selector: { number: { mode: "box", step: "any" } } })) },
+        { name: "unit", label: "Unit (optional)", selector: { text: {} } }] : []),
+      ...(slot.make === "switch" ? [{ name: "default", label: "Starts on", selector: { boolean: {} } }] : []),
+      ...(slot.make === "sensor" ? [{ name: "default", label: "Start text (optional)", helper: "Automations change it with the action companion.set_value.", selector: { text: {} } }] : []),
+      { name: "icon", label: "Icon (optional)", selector: { icon: {} } },
+    ];
+    const kindOf = (slot) => (slot.make ? "made" : slot.shape ? "pool" : "entity");
+    const dataOf = (slot) => ({ ...slot, kind: kindOf(slot), required: slot.required !== false });
+    const schemaOf = (slot, kind = kindOf(slot)) => [
+      { type: "grid", name: "", schema: [
+        { name: "name", label: "Name (used in automations and C#)", required: true, selector: { text: {} } },
+        { name: "label", label: "Label", selector: { text: {} } }] },
+      { name: "kind", label: "Holds", required: true, selector: { select: { mode: "dropdown", options: [{ value: "entity", label: "One entity" }, { value: "made", label: "An entity Companion makes" }, ...(shapes.length ? [{ value: "pool", label: "A pool made from another blueprint" }] : [])] } } },
+      ...(kind === "made" ? madeFields(slot) : kind === "pool" ? [{ name: "shape", label: "Blueprint", required: true, selector: { select: { mode: "dropdown", options: shapes } } }] : [
+        { name: "domain", label: "Of kind (optional)", selector: { select: { multiple: true, custom_value: true, mode: "dropdown", options: domains } } },
+        { name: "device_class", label: "Device class (optional)", helper: "E.g. power, energy, battery, motion.", selector: { select: { multiple: true, custom_value: true, mode: "dropdown", options: classes } } }]),
+      ...(kind === "made" ? [] : [{ name: "required", label: "Required", selector: { boolean: {} } }]),
+    ];
+    let forms = [];
+    const draw = () => { forms = []; box.replaceChildren(...sh.slots.map((first, i) => {
+      const kind = kindOf(first);
+      const f = forms[i] = this._form(schemaOf(first), dataOf(first), (v) => {
+        const slot = sh.slots[i];
+        let redraw = v.kind !== kind;
         const next = { name: slug(v.name || "").slice(0, 60) || v.name, label: v.label, required: v.required };
-        if (v.kind === "pool") next.shape = v.shape || shapes[0]?.value; else { if (v.domain?.length) next.domain = v.domain; if (v.device_class?.length) next.device_class = v.device_class; }
+        if (v.kind === "made") {
+          Object.assign(next, { make: v.make || "switch", required: false });
+          for (const k of ["on", "icon", ...(MADE_FIELDS[next.make] || [])]) if (v[k] != null && v[k] !== "") next[k] = v[k];
+          if (next.make === "number" && slot.make !== "number") Object.assign(next, { min: 0, max: 100, step: 1 });
+          next.on ??= sh.slots.find((x) => x.name && !x.make && !x.shape)?.name;
+          if (next.make !== slot.make) { delete next.default; redraw = true; }
+          // The start value is chosen from the options.
+          if (next.make === "select" && String(next.options || "") !== String(slot.options || "")) { if (!next.options?.includes(next.default)) delete next.default; redraw = true; }
+        } else if (v.kind === "pool") next.shape = v.shape || shapes[0]?.value; else { if (v.domain?.length) next.domain = v.domain; if (v.device_class?.length) next.device_class = v.device_class; }
         sh.slots[i] = next;
-        if (redraw) draw(); else f.data = { ...next, kind: v.kind };
+        if (redraw) { draw(); return; }
+        f.data = { ...next, kind: v.kind };
+        if (kind !== "entity") return;
+        // Slots made on this one's device follow its name.
+        sh.slots.forEach((x, j) => {
+          if (!x.make) return;
+          if ((x.on || "") === (slot.name || "")) x.on = next.name;
+          forms[j].schema = schemaOf(x); forms[j].data = dataOf(x);
+        });
       });
-      return el("div", { class: "row-box" }, el("div", { class: "row-head" }, el("span", { class: "row-title", text: slot.label || slot.name || `Slot ${i + 1}` }),
+      return el("div", { class: "row-box" }, el("div", { class: "row-head" }, el("span", { class: "row-title", text: first.label || first.name || `Slot ${i + 1}` }),
         el("ha-icon-button", { ".path": MDI.delete, ".label": "Remove slot", title: "Remove slot", onclick: () => { sh.slots.splice(i, 1); draw(); } })), f);
-    }));
+    })); };
     draw();
     view.replaceChildren(
       ...ed.problems.map((x) => this._alert("error", x)),
@@ -1087,6 +1128,11 @@ class CompanionPanel extends HTMLElement {
       result.replaceChildren(
         el("p", { class: "count", text: `${ids.length} entit${ids.length === 1 ? "y" : "ies"}` }),
         el("div", { class: "chips" }, ids.length ? ids.map((id) => el("span", { class: "chip entity", title: id, text: this._name(id) })) : el("span", { class: "chip", text: "Nothing in it yet" })));
+    };
+    const madeBy = (shape, sl) => {
+      const on = shape.slots.find((x) => x.name === sl.on);
+      const id = (this._pools.find((x) => x.id === ed.originalId && x.shape === shape.id)?.linked || {})[sl.name];
+      return `Leave it empty: Companion makes it${on ? ` on the device of ${on.label || on.name}` : ""}${id ? ` (now ${id})` : ""}.`;
     };
     const details = this._form([
       { name: "name", label: "Name", required: true, selector: { text: {} } },
@@ -1140,6 +1186,7 @@ class CompanionPanel extends HTMLElement {
       p.slots = p.slots || {};
       const schema = shape.slots.map((sl) => sl.shape
         ? { name: sl.name, label: `${sl.label || sl.name} (a ${this._shape(sl.shape)?.name || sl.shape})`, required: sl.required !== false, selector: { select: { mode: "dropdown", options: this._pools.filter((x) => x.shape === sl.shape && !self().has(x.id)).map((x) => ({ value: `pool:${x.id}`, label: x.name })) } } }
+        : sl.make ? { name: sl.name, label: `${sl.label || sl.name} (made by Companion)`, helper: madeBy(shape, sl), selector: { entity: { domain: MADE_DOMAINS[sl.make] } } }
         : { name: sl.name, label: sl.label || sl.name, required: sl.required !== false, selector: { entity: { ...(sl.domain ? { domain: sl.domain } : {}), ...(sl.device_class ? { device_class: sl.device_class } : {}) } } });
       const slotForm = this._form(schema, { ...p.slots }, (v) => { p.slots = Object.fromEntries(Object.entries(v).filter(([, x]) => x)); slotForm.data = v; drawResult(); });
       // Fill entity slots from one device: the first matching entity of each slot.
@@ -1147,7 +1194,7 @@ class CompanionPanel extends HTMLElement {
         if (!v.device) return;
         const ents = Object.values(this._hass.entities || {}).filter((e) => e.device_id === v.device && !e.entity_category && !e.hidden).map((e) => e.entity_id);
         for (const sl of shape.slots) {
-          if (sl.shape) continue;
+          if (sl.shape || sl.make) continue;
           const hit = ents.find((id) => (!sl.domain || sl.domain.includes(id.split(".")[0])) && (!sl.device_class || sl.device_class.includes(this._hass.states[id]?.attributes?.device_class)));
           if (hit) p.slots[sl.name] = hit;
         }

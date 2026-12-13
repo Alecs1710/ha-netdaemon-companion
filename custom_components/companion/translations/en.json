@@ -76,6 +76,16 @@
           "description": "apply, ask, keep, snap (undo) or leave."
         }
       }
+    },
+    "set_value": {
+      "name": "Set value",
+      "description": "Change what a sensor made by Companion shows (a pool slot that Companion fills).",
+      "fields": {
+        "value": {
+          "name": "Value",
+          "description": "The text to show, up to 255 characters."
+        }
+      }
     }
   }
 }

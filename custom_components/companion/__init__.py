@@ -24,6 +24,7 @@ from homeassistant.loader import async_get_integration
 from . import generator
 from .bonds import BondError, BondManager
 from .lights import LightHub
+from .linked import LinkedEntities
 from .const import BASE_FOLDER, DOMAIN, NETDAEMON_FOLDER, PANEL_ELEMENT, PANEL_URL_PATH, STATIC_URL
 from .store import Store
 from .supervisor import Supervisor, SupervisorError
@@ -31,7 +32,7 @@ from .supervisor import Supervisor, SupervisorError
 _LOGGER = logging.getLogger(__name__)
 FRONTEND = pathlib.Path(__file__).parent / "frontend"
 KIND = vol.In(["automation", "pool", "shape"])
-PLATFORMS = ["switch", "light"]
+PLATFORMS = ["switch", "light", "select", "number", "sensor"]
 
 
 class Companion:
@@ -45,6 +46,7 @@ class Companion:
         self.last_deploy: dict[str, Any] = {}
         self.lights = LightHub(hass, pathlib.Path(hass.config.path(BASE_FOLDER)))
         self.bonds = BondManager(hass, pathlib.Path(hass.config.path(BASE_FOLDER)), self.lights)
+        self.linked = LinkedEntities(hass, self.store)
         self.add_switches = None  # set by the switch platform
         self.switches: dict[str | None, Any] = {}
 
@@ -139,6 +141,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await companion.lights.async_load()
     await companion.bonds.async_load()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await companion.linked.sync()
+    entry.async_on_unload(hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, companion.linked.registry_changed))
     # Clean up empty devices still linked to Companion (or remove them if Companion is their only entry).
     from homeassistant.helpers import device_registry as dr
 
@@ -355,6 +359,8 @@ async def ws_list(hass, connection, msg):
     c = _companion(hass)
     func = {"automation": c.store.list_automations, "pool": c.store.list_pools, "shape": c.store.list_shapes}[msg["kind"]]
     items = await _run(hass, func)
+    if msg["kind"] == "pool":
+        items = await _run(hass, c.store.add_linked, items)
     if msg["kind"] == "automation":
         switches, _ = c.switch_ids()
         for a in items:
@@ -393,6 +399,9 @@ async def ws_save(hass, connection, msg):
         return
     if msg["kind"] == "automation":
         await c.sync_switches()
+    else:
+        original = msg.get("original_id")
+        await c.linked.sync((original, item["id"]) if msg["kind"] == "pool" and original and original != item["id"] else None)
     connection.send_result(msg["id"], {"ok": True, "item": item, "pending": await c.pending()})
 
 
@@ -406,6 +415,7 @@ async def ws_delete(hass, connection, msg):
         connection.send_result(msg["id"], {"ok": False, "problems": problems})
         return
     await c.sync_switches()
+    await c.linked.sync()
     connection.send_result(msg["id"], {"ok": True, "pending": await c.pending()})
 
 
@@ -424,6 +434,7 @@ async def ws_import(hass, connection, msg):
     c = _companion(hass)
     imported, problems = await _run(hass, c.store.import_text, msg["text"])
     await c.sync_switches()
+    await c.linked.sync()
     connection.send_result(msg["id"], {"ok": bool(imported) and not problems, "imported": imported, "problems": problems, "pending": await c.pending()})
 
 
@@ -440,7 +451,7 @@ async def ws_preview(hass, connection, msg):
         if problems:
             runs = None
         elif d.get("for_each"):
-            all_pools = {p["id"]: p for p in await _run(hass, store.list_pools, False) if not p.get("broken")}
+            all_pools = {p["id"]: p for p in await _run(hass, store.filled_pools)}
             runs = [generator.model_automation(i) for i in generator.instances(d, all_pools)] or None
         else:
             runs = generator.model_automation(d)
@@ -709,6 +720,7 @@ async def ws_discard(hass, connection, msg):
     c = _companion(hass)
     changed = await _run(hass, c.store.discard)
     await c.sync_switches()
+    await c.linked.sync()
     connection.send_result(msg["id"], {"changed": changed, "pending": await c.pending()})
 
 

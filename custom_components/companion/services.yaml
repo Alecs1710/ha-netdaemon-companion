@@ -91,3 +91,13 @@ effect_settings:
     spread:
       selector:
         boolean:
+set_value:
+  target:
+    entity:
+      integration: companion
+      domain: sensor
+  fields:
+    value:
+      required: true
+      selector:
+        text:

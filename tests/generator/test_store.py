@@ -4,7 +4,7 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "custom_components" / "companion"))
+sys.path.append(str(pathlib.Path(__file__).resolve().parents[2] / "custom_components" / "companion"))
 import generator  # noqa: E402
 import store as store_module  # noqa: E402
 
@@ -210,6 +210,72 @@ class StoreTests(unittest.TestCase):
         self.assertEqual("shape Smart switch", imported[0])
         self.assertIn("automation Charge until full", imported)
         self.assertIn("'smart_switch' is used by", self.store.delete("shape", "smart_switch")[0])
+
+    def test_slots_companion_fills_itself(self):
+        shape = {"id": "charger", "name": "Charger", "slots": [
+            {"name": "switch", "label": "Plug", "domain": ["switch"]},
+            {"name": "mode", "label": "Mode", "make": "select", "options": ["Smart", "Manual"]},
+            {"name": "limit", "make": "number", "min": 50, "max": "100", "step": 5.0, "unit": "%", "default": 80, "on": "switch"},
+            {"name": "device", "label": "Device", "make": "sensor", "on": "switch"}]}
+        self.assertEqual([], self.store.save("shape", shape)[0])
+        saved = {s["name"]: s for s in self.store.get("shape", "charger")["slots"]}
+        self.assertEqual("switch", saved["mode"]["on"])  # the first entity slot when not said
+        self.assertFalse(saved["mode"]["required"])
+        self.assertEqual({"min": 50, "max": 100, "step": 5, "default": 80}, {k: saved["limit"][k] for k in ("min", "max", "step", "default")})
+
+        desk = {"id": "desk", "name": "Desk", "shape": "charger", "slots": {"switch": "switch.desk"}}
+        bed = {"id": "bed", "name": "Bed", "shape": "charger", "slots": {"switch": "switch.bed", "mode": "input_select.mine"}}
+        self.assertEqual([], self.store.save("pool", desk)[0])
+        self.assertEqual([], self.store.save("pool", bed)[0])
+        self.assertIn("Slot 'Mode': light.x is not a select or input_select.",
+                      self.store.save("pool", {**bed, "id": "x", "slots": {"switch": "switch.x", "mode": "light.x"}})[0])
+        wanted, unsure = self.store.linked_entities()
+        self.assertEqual({("desk", "mode", "switch.desk"), ("desk", "limit", "switch.desk"), ("desk", "device", "switch.desk"),
+                          ("bed", "limit", "switch.bed"), ("bed", "device", "switch.bed")}, {(w["pool"], w["slot"]["name"], w["on"]) for w in wanted})
+        self.assertEqual(set(), unsure)
+
+        # They run as ordinary slots, under the id they have in Home Assistant, but are never written in the pool's file.
+        self.store.linked_ids = {("desk", "mode"): "select.renamed_by_hand"}
+        self.assertEqual({"mode": "select.renamed_by_hand", "limit": "number.desk_limit", "device": "sensor.desk_device"},
+                         next(p for p in self.store.add_linked(self.store.list_pools()) if p["id"] == "desk")["linked"])
+        self.store.save("pool", {"id": "all", "name": "All", "same_type": True, "include": [{"target": {"pool_id": ["desk", "bed"]}}]})
+        self.assertEqual([], self.store.save("automation", {"id": "a", "name": "A", "for_each": "all", "triggers": [{"type": "state", "target": {"slot_id": ["mode"]}}],
+                                                             "actions": [{"type": "service", "service": "companion.set_value", "target": {"slot_id": ["device"]}, "data": {"value": "?"}}]})[0])
+        self.store.deploy("apply")
+        model = json.loads(self.store.model_file.read_text(encoding="utf-8"))
+        runs = {a["id"]: a for a in model["automations"]}
+        self.assertEqual({"entity_id": ["select.renamed_by_hand"]}, runs["a__desk"]["triggers"][0]["target"])
+        self.assertEqual({"entity_id": ["input_select.mine"]}, runs["a__bed"]["triggers"][0]["target"])
+        self.assertEqual("sensor.desk_device", runs["a__desk"]["slots"]["device"])
+        self.assertEqual("number.desk_limit", next(p for p in model["pools"] if p["id"] == "desk")["slots"]["limit"])
+        text = (self.store.pools / "desk.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("number.desk_limit", text)
+        self.store.save("pool", {**desk, "linked": {"limit": "number.desk_limit"}}, original_id="desk")  # as the panel gets it
+        self.assertEqual(text, (self.store.pools / "desk.yaml").read_text(encoding="utf-8"))
+
+        # A blueprint edited by hand into something that cannot be made: nothing is made or lost until it is right.
+        good = (self.store.shapes / "charger.yaml").read_text(encoding="utf-8")
+        (self.store.shapes / "charger.yaml").write_text(good.replace("  options:\n  - Smart\n  - Manual\n", ""), encoding="utf-8")
+        self.assertNotIn("Smart", (self.store.shapes / "charger.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(({"desk", "bed"}, []), self.store.linked_entities()[::-1])
+        (self.store.shapes / "charger.yaml").write_text(good, encoding="utf-8")
+        # A file that cannot be read now must not cost its entities.
+        (self.store.pools / "desk.yaml").write_text(": [", encoding="utf-8")
+        self.assertEqual({"desk"}, self.store.linked_entities()[1])
+        (self.store.shapes / "charger.yaml").write_text(": [", encoding="utf-8")
+        self.assertEqual(({"desk", "bed"}, []), self.store.linked_entities()[::-1])
+
+    def test_a_slot_companion_cannot_make_says_why(self):
+        def problems(**slot):
+            return generator.validate_shape({"name": "S", "slots": [{"name": "plug"}, {"name": "x", **slot}]})
+        self.assertEqual([], problems(make="switch", default="off"))
+        self.assertIn("cannot make a 'light'", problems(make="light")[0])
+        self.assertIn("is not a slot with an entity", problems(make="switch", on="nope")[0])
+        self.assertIn("add the options", problems(make="select")[0])
+        self.assertIn("not one of the options", problems(make="select", options=["a"], default="b")[0])
+        self.assertIn("below the highest", problems(make="number", min=5, max=5)[0])
+        self.assertIn("must be numbers", problems(make="number", max="lots")[0])
+        self.assertIn("between the lowest and the highest", problems(make="number", default=101)[0])
 
     def test_versions_are_kept_and_pending_changes_can_be_discarded(self):
         self.store.save("pool", POOL)

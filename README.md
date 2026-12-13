@@ -56,7 +56,11 @@ Companion add-on and remove this repository from the add-on store's repositories
   power). A pool made from a blueprint fills the slots. A pool can **require the same type**: everything in
   it must be like its first element (only lights, or only pools made from one blueprint), and areas or
   devices then add only that kind. An automation can run **for each** pool in such a pool and use its
-  slots ("its power", `run.Slot("power")` in C#).
+  slots ("its power", `run.Slot("power")` in C#; `Pools.Slot("desk_plug", "power")` for any other pool).
+  - A slot can also be **an entity Companion makes**: a choice, a number, an on/off switch or a text to show.
+    Each pool gets its own, on the device of another slot's entity (a plug's mode on the plug itself), so no
+    separate helpers are needed. Change them like any entity, or with `run.Set(entity, value)` in C#; a text
+    with the action `companion.set_value`.
 - **Companion lights:** every light gets a Companion light on the same device: the same light, plus
   Companion's effects and bonds, and **pacing** (at most one command per light every 0.5 s by default;
   newer commands replace waiting ones, so sliders and effects can't flood Zigbee or Wi-Fi). Optionally hide

@@ -70,6 +70,9 @@ class Store:
         self.traces = base / "traces"
         self.runtime_source = runtime_source
         self.problems: dict[str, list[str]] = {}
+        # (pool id, slot name) -> entity id of the entities Companion made for pools, as they are now in Home
+        # Assistant (a user can rename them). Without one, the id it will get is used.
+        self.linked_ids: dict[tuple[str, str], str] = {}
 
     def ensure_folders(self) -> None:
         for folder in (self.automations, self.pools, self.shapes, self.runtime, self.generated, self.traces):
@@ -108,6 +111,34 @@ class Store:
             for p in out:
                 p["member_of"] = [q["id"] for q in out if not q.get("broken") and q["id"] != p["id"] and p["id"] in self._included_pools(q)]
         return out
+
+    def add_linked(self, pools: list[dict]) -> list[dict]:
+        """Pools with "linked": slot name -> the entity Companion made for it."""
+        shapes = self._shapes_map()
+        for p in pools:
+            if not p.get("broken") and p.get("shape") in shapes and (made := generator.linked(p, shapes[p["shape"]], self.linked_ids)):
+                p["linked"] = made
+        return pools
+
+    def filled_pools(self) -> list[dict]:
+        """Readable pools with every slot filled, as NetDaemon runs them."""
+        shapes = self._shapes_map()
+        return [generator.fill_linked(p, shapes, self.linked_ids) for p in self.list_pools(with_parents=False) if not p.get("broken")]
+
+    def linked_entities(self) -> tuple[list[dict], set[str]]:
+        """What Companion has to make for pools: [{pool, pool_name, slot, on}], "on" being the entity whose device
+        it goes on. Also the pools whose file or blueprint is not right now, whose entities must stay."""
+        shapes = self.list_shapes()
+        broken_shapes = {x["id"] for x in shapes if x.get("broken") or x.get("problems")}
+        shapes = {x["id"]: x for x in shapes}
+        wanted, unsure = [], set()
+        for p in self.list_pools(with_parents=False):
+            if p.get("broken") or p.get("shape") in broken_shapes:
+                unsure.add(p["id"])
+            elif p.get("shape") in shapes:
+                wanted.extend({"pool": p["id"], "pool_name": p["name"], "slot": s, "on": p["slots"].get(s.get("on"))}
+                              for s in generator.linked_slots(p, shapes[p["shape"]]))
+        return wanted, unsure
 
     @staticmethod
     def _included_pools(pool: dict) -> list[str]:
@@ -612,7 +643,7 @@ class Store:
             if errs:
                 problems[f"pool:{p['id']}"] = errs
             else:
-                valid_pools.append(p)
+                valid_pools.append(generator.fill_linked(p, shapes, self.linked_ids))
         valid_ids = {p["id"] for p in valid_pools}
         slots_of = {k: v for k, v in self.slots_of().items() if k in valid_ids}
         automations = []

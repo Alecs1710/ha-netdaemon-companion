@@ -196,6 +196,36 @@ public class HostTests : IDisposable
         Assert.Equal("sensor.meter_b_power", seen);
     }
 
+    [Fact]
+    public void Slots_of_other_pools_can_be_read_and_any_value_entity_can_be_set()
+    {
+        CodeBlocks.Add("set_test", action: async (run, _) =>
+        {
+            await run.Set(Pools.Slot("desk", "device")!, "Phone");
+            await run.Set(Pools.Slot("desk", "mode")!, "Manual");
+            await run.Set("input_select.mode", "Manual");
+            await run.Set("number.limit", 80);
+            await run.Set("input_text.shown", "Phone");
+            await run.Set("switch.away", false);
+            await run.Set("input_boolean.away", "on");
+            Assert.Null(Pools.Slot("desk", "nope"));
+            Assert.Null(Pools.Slot("nope", "mode"));
+            await Assert.ThrowsAsync<ArgumentException>(() => run.Set("light.hall", "on"));
+        });
+        var desk = new { id = "desk", name = "Desk", slots = new { mode = "select.desk_mode", device = "sensor.desk_device" }, include = Array.Empty<object>(), exclude = Array.Empty<object>() };
+        using var host = new CompanionHost(_home, _clock, null, null, Model(new { pools = new[] { desk }, automations = new[] {
+            Toggle("s", null, [new { type = "code", key = "set_test", label = "Set" }]) } }), _hub);
+        Press();
+        _clock.AdvanceBy(TimeSpan.FromSeconds(1));
+        Assert.DoesNotContain(_sink.Records, r => r.Kind == TraceKind.Error);
+        Assert.Equal(
+        [
+            "companion.set_value sensor.desk_device value=Phone", "select.select_option select.desk_mode option=Manual",
+            "input_select.select_option input_select.mode option=Manual", "number.set_value number.limit value=80",
+            "input_text.set_value input_text.shown value=Phone", "switch.turn_off switch.away", "input_boolean.turn_on input_boolean.away",
+        ], _home.Calls);
+    }
+
     private static object Auto(string id, object[] triggers, object[] actions) => new
     {
         id, name = id, dry_run = false, mode = "single", triggers, conditions = Array.Empty<object>(), actions,

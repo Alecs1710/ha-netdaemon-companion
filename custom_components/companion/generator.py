@@ -277,6 +277,7 @@ def normalize_pool(defn):
     d.pop("target", None)
     d.pop("domains", None)
     d.pop("member_of", None)  # stored in the parent pools, not here
+    d.pop("linked", None)  # the entities Companion makes for it; worked out from the blueprint, never stored
     d["include"] = _pool_rows(d.get("include"))
     d["exclude"] = _pool_rows(d.get("exclude"))
     if d.pop("members_shape", None):  # 2.4 collections: "holds pools of one shape" is now "require same type"
@@ -298,9 +299,54 @@ def normalize_pool(defn):
 
 # ---------------------------------------------------------------- shapes
 
+# What Companion can make for a slot ("make"), each with the helper kinds that can stand in for it.
+MAKES = {"select": ("select", "input_select"), "number": ("number", "input_number"),
+         "switch": ("switch", "input_boolean"), "sensor": ("sensor", "input_text")}
+
+
+def _normalize_made(x, slot, slots):
+    """A slot Companion fills itself with a linked entity, on the device of the entity in the slot "on":
+    {name: mode, make: select, options: [Auto, Manual], default: Auto, on: switch}
+    {name: limit, make: number, min: 50, max: 100, step: 5, unit: "%", default: 80, on: battery}
+    {name: away, make: switch, on: battery}        {name: device, make: sensor, on: switch}"""
+    kind = slot["make"] = str(x["make"])
+    slot["required"] = False  # Companion fills it; a pool may still name an entity of its own
+    anchors = [str(s.get("name") or "").strip() for s in slots if isinstance(s, dict) and not s.get("make") and not s.get("shape")]
+    on = str(x.get("on") or "") or (anchors[0] if anchors else "")
+    if on:
+        slot["on"] = on
+    if x.get("icon"):
+        slot["icon"] = str(x["icon"])
+    if kind == "select":
+        slot["options"] = list(dict.fromkeys(as_list(x.get("options"))))
+    if kind == "number":
+        for key, usual in (("min", 0), ("max", 100), ("step", 1)):
+            slot[key] = _plain_number(x.get(key), usual)
+        if x.get("unit"):
+            slot["unit"] = str(x["unit"])
+    default = x.get("default")
+    if default not in (None, ""):
+        slot["default"] = _plain_number(default, default) if kind == "number" else _truthy(default) if kind == "switch" else str(default)
+
+
+def _truthy(value):
+    return value.strip().lower() in ("on", "true", "yes", "1") if isinstance(value, str) else bool(value)
+
+
+def _plain_number(value, otherwise):
+    """A number as YAML would write it (5, not 5.0); anything else is kept for validate_shape to report."""
+    if value in (None, ""):
+        return otherwise
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return value
+    return int(v) if math.isfinite(v) and v == int(v) else v
+
+
 def normalize_shape(defn):
     """A shape: named slots a pool can fill. A slot holds one entity (optionally of some domains and device
-    classes) or one pool of another shape."""
+    classes), one pool of another shape, or an entity Companion makes for it (see _normalize_made)."""
     d = dict(defn or {})
     d["name"] = str(d.get("name") or "").strip()
     d["id"] = str(d.get("id") or slug(d["name"]))
@@ -310,7 +356,9 @@ def normalize_shape(defn):
             continue
         slot = {"name": str(x.get("name") or "").strip(), "label": str(x.get("label") or x.get("name") or "").strip(),
                 "required": bool(x.get("required", True))}
-        if x.get("shape"):
+        if x.get("make"):
+            _normalize_made(x, slot, d.get("slots") or [])
+        elif x.get("shape"):
             slot["shape"] = str(x["shape"])
         else:
             if as_list(x.get("domain")):
@@ -347,7 +395,55 @@ def validate_shape(defn, shapes=None):
         for dom in slot.get("domain", []):
             if not DOMAIN.match(dom):
                 errors.append(f"{where}: '{dom}' is not a domain (like sensor).")
+        if slot.get("make"):
+            errors.extend(f"{where}: {e}" for e in _made_problems(slot, d["slots"]))
     return errors
+
+
+def _made_problems(slot, slots):
+    kind, default = slot["make"], slot.get("default")
+    if kind not in MAKES:
+        return [f"Companion cannot make a '{kind}' (only {', '.join(MAKES)})."]
+    errors = []
+    if slot.get("on") and not any(s["name"] == slot["on"] and not s.get("make") and not s.get("shape") for s in slots):
+        errors.append(f"'{slot['on']}' is not a slot with an entity, so its device is not known.")
+    if kind == "select":
+        if not slot["options"]:
+            errors.append("add the options to choose from.")
+        elif default is not None and default not in slot["options"]:
+            errors.append(f"'{default}' (the start value) is not one of the options.")
+    if kind == "number":
+        numbers = [slot["min"], slot["max"], slot["step"], *([] if default is None else [default])]
+        if not all(isinstance(n, (int, float)) and math.isfinite(n) for n in numbers):
+            errors.append("the lowest, highest, step and start values must be numbers.")
+        elif slot["min"] >= slot["max"] or slot["step"] <= 0:
+            errors.append("the lowest value must be below the highest, and the step above 0.")
+        elif default is not None and not slot["min"] <= default <= slot["max"]:
+            errors.append("the start value must be between the lowest and the highest.")
+    return errors
+
+
+def linked_slots(pool, shape):
+    """The slots of a (normalized) pool that Companion fills with an entity of its own."""
+    filled = pool.get("slots") or {}
+    return [s for s in normalize_shape(shape)["slots"] if s.get("make") in MAKES and not filled.get(s["name"])]
+
+
+def linked_entity_id(pool_id, slot):
+    """The id a linked entity gets, unless it is taken or you rename it in Home Assistant."""
+    return f"{slot['make']}.{pool_id}_{slot['name']}"
+
+
+def linked(pool, shape, entity_ids=None):
+    """Slot name -> entity id of the entities Companion makes for a pool.
+    entity_ids: (pool id, slot name) -> the id it really has."""
+    return {s["name"]: (entity_ids or {}).get((pool["id"], s["name"])) or linked_entity_id(pool["id"], s) for s in linked_slots(pool, shape)}
+
+
+def fill_linked(pool, shapes, entity_ids=None):
+    """The pool with the slots Companion fills itself filled in, as it runs."""
+    made = linked(pool, shapes[pool["shape"]], entity_ids) if pool.get("shape") in shapes else {}
+    return {**pool, "slots": {**(pool.get("slots") or {}), **made}} if made else pool
 
 
 def slot_names(shape):
@@ -607,8 +703,8 @@ def validate_pool(defn, pools=None, shapes=None, pool_shapes=None):
                 else:
                     if not ENTITY.match(v):
                         errors.append(f"Slot '{label}': '{v}' is not an entity id.")
-                    elif slot.get("domain") and v.split(".")[0] not in slot["domain"]:
-                        errors.append(f"Slot '{label}': {v} is not a {' or '.join(slot['domain'])}.")
+                    elif (domains := slot.get("domain") or MAKES.get(slot.get("make"))) and v.split(".")[0] not in domains:
+                        errors.append(f"Slot '{label}': {v} is not a {' or '.join(domains)}.")
     if d.get("same_type"):
         errors.extend(same_type_problems(d, pool_shapes, shapes))
     for key, label in (("include", "Contains"), ("exclude", "Leave out")):
@@ -800,7 +896,7 @@ def model_automation(defn, switch=None):
 def model_pool(defn):
     p = normalize_pool(defn)
     slot_rows = [pool_slot_target(p)] if pool_slot_target(p) else []
-    return {"id": p["id"], "name": p["name"],
+    return {"id": p["id"], "name": p["name"], **({"slots": dict(p["slots"])} if p.get("slots") else {}),
             "include": [_model_target(t) for t in slot_rows] + [_model_target({**r["target"], **({"only": r["only"]} if r.get("only") else {})}) for r in effective_rows(p)],
             "exclude": [_model_target({**r["target"], **({"only": r["only"]} if r.get("only") else {})}) for r in p["exclude"]]}
 

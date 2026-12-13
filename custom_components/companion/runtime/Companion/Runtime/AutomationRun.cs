@@ -218,6 +218,26 @@ public sealed class AutomationRun : IDisposable
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// Change an entity that holds a value, whatever its kind, e.g. <c>await run.Set(run.Slot("limit")!, 80)</c>:
+    /// a select, number, text or switch, its helper (input_*) or a sensor Companion made for a slot.
+    /// </summary>
+    public Task Set(string entityId, object value)
+    {
+        var text = Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
+        Task Call(string service, string? field = null) =>
+            Service(service, [entityId], field is null ? null : new Dictionary<string, object?> { [field] = field == "value" && value is not string ? value : text });
+        var domain = TargetResolver.DomainOf(entityId);
+        return domain switch
+        {
+            "select" or "input_select" => Call(domain + ".select_option", "option"),
+            "number" or "input_number" or "text" or "input_text" => Call(domain + ".set_value", "value"),
+            "sensor" => Service("companion.set_value", [entityId], new Dictionary<string, object?> { ["value"] = text }),
+            "switch" or "input_boolean" => Call(domain + (value is true || text is "on" or "true" or "True" ? ".turn_on" : ".turn_off")),
+            _ => throw new ArgumentException($"{entityId} does not hold a value that can be set", nameof(entityId)),
+        };
+    }
+
     /// <summary>Wait before the next action.</summary>
     public async Task Delay(TimeSpan time)
     {

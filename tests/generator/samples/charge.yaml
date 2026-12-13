@@ -9,3 +9,4 @@ conditions:
 actions:
   - {type: service, service: switch.turn_off, target: {slot_id: [switch]}}
   - {type: code, label: Say which, code: "run.Trace.Note(null, $\"{run.Slot(\"switch\")} is done charging\");"}
+  - {type: code, label: Show which, code: "await run.Set(run.Slot(\"device\")!, Pools.Slot(\"laptop_plug\", \"mode\") ?? \"?\");"}

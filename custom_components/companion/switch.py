@@ -23,6 +23,7 @@ ALL = "all"
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     companion = hass.data[DOMAIN]
+    companion.linked.platform_ready()
     companion.add_switches = async_add_entities
     await companion.sync_switches()
 

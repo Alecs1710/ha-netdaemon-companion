@@ -83,11 +83,7 @@ public sealed class ModelAutomation : CompanionAutomation
 
     protected override void Prepare(AutomationRun run)
     {
-        if (_def.TryGetProperty("slots", out var slots) && slots.ValueKind == JsonValueKind.Object)
-        {
-            run.Slots = slots.EnumerateObject().Where(p => p.Value.ValueKind == JsonValueKind.String)
-                .ToDictionary(p => p.Name, p => p.Value.GetString()!, StringComparer.Ordinal);
-        }
+        run.Slots = Model.Slots(_def);
     }
 
     protected override bool Conditions(AutomationRun run) => Check(Model.Items(_def, "conditions"), run);
@@ -373,6 +369,11 @@ public static class Model
 
     public static Target Target(JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var t) && t.ValueKind == JsonValueKind.Object ? Target(t) : Runtime.Target.Empty;
+
+    public static IReadOnlyDictionary<string, string> Slots(JsonElement e) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty("slots", out var slots) && slots.ValueKind == JsonValueKind.Object
+            ? slots.EnumerateObject().Where(p => p.Value.ValueKind == JsonValueKind.String).ToDictionary(p => p.Name, p => p.Value.GetString()!, StringComparer.Ordinal)
+            : new Dictionary<string, string>();
 
     public static Target Target(JsonElement t)
     {

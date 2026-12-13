@@ -2,7 +2,7 @@ import pathlib
 import sys
 import unittest
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "custom_components" / "companion"))
+sys.path.append(str(pathlib.Path(__file__).resolve().parents[2] / "custom_components" / "companion"))
 import generator  # noqa: E402
 
 
