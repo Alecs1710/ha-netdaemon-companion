@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.2.2
 
 - The browser's Back and Forward buttons move between the Companion page's pages and close dialogs.
 - The Import dialog uses Home Assistant's own text field and button.
