@@ -256,8 +256,21 @@ class LightHub:
         self.listeners: list[Callable[[], None]] = []
         self._unsubs: list[Callable] = []
         self.wrappers: dict[str, Any] = {}  # real light -> its Companion light
+        self.own: set[str] = set()  # the Companion lights' own entity ids
+        self.gone: set[str] = set()  # lights whose registry entry was removed: their last reports don't bring them back
         self.ensure_wrapper: Callable[[str], None] | None = None
         self.is_bonded: Callable[[str], bool] = lambda _e: False  # set by the bonds (they run their own effects)
+
+    def is_light(self, entity_id: str, entry, state) -> bool:
+        """Whether this is a light to make a Companion light for. While a light is being removed its registry entry
+        is gone but it still reports, so the entry alone can't tell: a Companion light of a Companion light would
+        get one too, and so on without end."""
+        if entity_id in self.own or entity_id in self.gone:
+            return False
+        if entry is not None and (entry.platform == "companion" or entry.disabled_by is not None):
+            return False
+        a = state.attributes if state is not None else {}
+        return not a.get("entity_id") and not ("original" in a and "bond_keep" in a)  # not a light group, not ours
 
     def frame_shown(self, entity_id: str) -> None:
         """An effect frame went out: the Companion light shows the colour it is fading to. Many bulbs (Matter ones
@@ -349,11 +362,10 @@ class LightHub:
         entity_id = event.data.get("entity_id")
         new = event.data.get("new_state")
         if entity_id and entity_id.startswith("light.") and entity_id not in self.wrappers and self.ensure_wrapper is not None:
-            if new is not None and not new.attributes.get("entity_id"):
+            if new is not None:
                 from homeassistant.helpers import entity_registry as er
 
-                e = er.async_get(self.hass).async_get(entity_id)
-                if e is None or (e.platform != "companion" and e.disabled_by is None):
+                if self.is_light(entity_id, er.async_get(self.hass).async_get(entity_id), new):
                     self.ensure_wrapper(entity_id)
         w = self.wrappers.get(entity_id)
         if w is not None and w.hass:

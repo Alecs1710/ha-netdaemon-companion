@@ -31,23 +31,36 @@ NO_EFFECT = ("None", "none", "off", "Off", "")
 
 
 def _originals(hass: HomeAssistant) -> list[str]:
+    reg, hub = er.async_get(hass), hass.data[DOMAIN].lights
+    ids = dict.fromkeys([st.entity_id for st in hass.states.async_all("light")] + [e.entity_id for e in reg.entities.values() if e.domain == "light"])
+    return [x for x in ids if hub.is_light(x, reg.async_get(x), hass.states.get(x))]
+
+
+def _clean_up(hass: HomeAssistant, hub) -> None:
+    """Remove Companion lights whose light is gone, and what 3.4.0 and older could leave when a light was removed:
+    Companion lights of Companion lights, hidden or renamed as if they were original lights."""
     reg = er.async_get(hass)
-    seen: dict[str, None] = {}
-    for st in hass.states.async_all("light"):
-        e = reg.async_get(st.entity_id)
-        if e is not None and (e.platform == DOMAIN or e.disabled_by is not None):
+    for e in list(reg.entities.values()):
+        if e.platform != DOMAIN or e.domain != "light" or not e.unique_id.startswith("light_"):
             continue
-        if st.attributes.get("entity_id"):
-            continue  # light groups: their members get their own
-        seen[st.entity_id] = None
-    for e in reg.entities.values():
-        if e.domain != "light" or e.platform == DOMAIN or e.disabled_by is not None:
+        orig = reg.async_get(e.unique_id[6:])
+        if orig is None or orig.platform == DOMAIN:
+            reg.async_remove(e.entity_id)
             continue
-        st = hass.states.get(e.entity_id)
-        if st is not None and st.attributes.get("entity_id"):
-            continue
-        seen.setdefault(e.entity_id, None)
-    return list(seen)
+        change = {}
+        if e.hidden_by == er.RegistryEntryHider.INTEGRATION:
+            change["hidden_by"] = None
+        if (info := hub.renamed.get(e.entity_id)) and e.name == info.get("applied"):
+            change["name"] = info.get("prev")
+        if change:
+            reg.async_update_entity(e.entity_id, **change)
+
+    def real(entity_id: str) -> bool:
+        e = reg.async_get(entity_id)
+        return e is not None and e.platform != DOMAIN
+
+    hub.hidden = [x for x in hub.hidden if real(x)]
+    hub.renamed = {k: v for k, v in hub.renamed.items() if real(k)}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
@@ -65,12 +78,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
 
     c.lights.ensure_wrapper = lambda entity_id: add([entity_id])
     entry.async_on_unload(lambda: setattr(c.lights, "ensure_wrapper", None))
-    reg = er.async_get(hass)
-    for e in list(reg.entities.values()):
-        if e.platform == DOMAIN and e.domain == "light" and e.unique_id.startswith("light_"):
-            orig = e.unique_id[6:]
-            if reg.async_get(orig) is None:
-                reg.async_remove(e.entity_id)
+    _clean_up(hass, c.lights)
     add(_originals(hass))
 
     @callback
@@ -80,8 +88,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
             return
         action = event.data.get("action")
         if action == "create":
+            c.lights.gone.discard(entity_id)
             add([e for e in _originals(hass) if e == entity_id])
         elif action == "remove" and (w := c.lights.wrappers.pop(entity_id, None)) is not None:
+            c.lights.gone.add(entity_id)
             if entity_id in c.lights.hidden:
                 c.lights.hidden.remove(entity_id)
             c.lights.renamed.pop(entity_id, None)
@@ -90,6 +100,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
                 reg.async_remove(w.entity_id)
         elif action == "update":
             old_id = event.data.get("old_entity_id")
+            c.lights.gone.discard(entity_id)
             if old_id and old_id in c.lights.wrappers:
                 w = c.lights.wrappers.pop(old_id)
                 w.original = entity_id
@@ -326,9 +337,11 @@ class CompanionLight(LightEntity):
         return out
 
     async def async_added_to_hass(self) -> None:
+        self._hub.own.add(self.entity_id)
         self._hub.listeners.append(self.async_write_ha_state)
 
     async def async_will_remove_from_hass(self) -> None:
+        self._hub.own.discard(self.entity_id)
         if self.async_write_ha_state in self._hub.listeners:
             self._hub.listeners.remove(self.async_write_ha_state)
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.4.1
+
+- **Fixed: removing a light could make Companion create lights without end** (`light.x_companion_companion_companion…`) until Home Assistant stopped it. While a light was being removed, Companion took its own light for a new one. It no longer does, and the extra lights are removed when Home Assistant starts.
+
 ## 3.4.0
 
 - **New dashboard card: Companion lights.** Every bond is one tile, with the names of its lights, and every other light has its own. The tiles follow by themselves when lights are bonded or leave. A bond's tile changes how the bond follows, adds or takes out lights, and ends it. If one of its lights is unavailable, the tile uses another. Pick lights or an area, and which controls to show, in the card's editor. The **Companion bond** tile feature still works as before.
