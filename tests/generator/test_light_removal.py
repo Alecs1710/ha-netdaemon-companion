@@ -85,6 +85,7 @@ MODULES, _ = load()
 with mock.patch.dict(sys.modules, MODULES):
     light = importlib.import_module("companion_removal.light")
     lights = importlib.import_module("companion_removal.lights")
+    bonds = importlib.import_module("companion_removal.bonds")
 
 
 class Hass:
@@ -183,6 +184,72 @@ class LightRemovalTests(unittest.TestCase):
         self.assertIsNone(hass.reg.async_get("light.a_companion").hidden_by)
         self.assertIsNone(hass.reg.async_get("light.a_companion").name)
         self.assertEqual(["light.a"], hass.hub.hidden)
+
+    def test_a_removed_light_is_forgotten_but_keeps_its_calibration(self):
+        hass = Hass("light.a", "light.b")
+        hass.start()
+        hass.hub.settings["no_effects"] = ["light.a", "light.b"]
+        hass.hub.save_pair({"a": "light.a", "b": "light.b", "bright": [{"a": 1, "b": 1}]})
+        self.assertTrue(hass.hub.exists("light.a"))
+        hass.reg.async_remove("light.a")
+        hass.run()
+        self.assertFalse(hass.hub.exists("light.a"))
+        self.assertTrue(hass.hub.exists("light.b"))
+        self.assertEqual(["light.b"], hass.hub.settings["no_effects"])
+        self.assertEqual(1, len(hass.hub.pairs))
+
+    def test_calibration_follows_a_new_entity_id(self):
+        hass = Hass("light.a", "light.b")
+        hass.hub.save_pair({"a": "light.a", "b": "light.b", "bright": [{"a": 1, "b": 1}]})
+        hass.hub.save_pair({"a": "light.c", "b": "light.b", "bright": [{"a": 2, "b": 2}]})  # an earlier light's
+        hass.hub.renamed_light("light.a", "light.c")
+        self.assertEqual([("light.c", "light.b", [{"a": 1, "b": 1}])], [(p["a"], p["b"], p["bright"]) for p in hass.hub.pairs])
+
+
+class BondMembersTests(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.dict(sys.modules, MODULES)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.hass = Hass("light.a", "light.b", "light.c")
+        self.hass.loop = types.SimpleNamespace(call_soon=lambda f: f())
+        self.hass.async_create_task = lambda c: asyncio.run(c)
+        self.manager = bonds.BondManager(self.hass, pathlib.Path("."), self.hass.hub)
+        self.manager.trace = lambda *a, **k: None
+
+    def load(self, *members, **more):
+        async def saved():
+            return {"bonds": {"x": {"members": list(members), "look": {"on": False}, **more}}}
+
+        self.manager._state.async_load = saved
+        asyncio.run(self.manager.async_load())
+        for b in self.manager.bonds.values():
+            b.refresh = lambda: None
+        return self.manager.bonds.get("x")
+
+    def registry(self, **data):
+        self.hass.listeners["entity_registry_updated"](types.SimpleNamespace(data=data))
+
+    def test_a_removed_member_leaves_and_the_last_one_is_no_bond(self):
+        bond = self.load("light.a", "light.b", "light.c")
+        self.registry(action="remove", entity_id="light.a")
+        self.assertEqual(["light.b", "light.c"], bond.members)
+        self.registry(action="remove", entity_id="light.b")
+        self.assertEqual({}, self.manager.bonds)
+
+    def test_a_member_stays_with_its_new_entity_id(self):
+        bond = self.load("light.a", "light.b", snapshots={"light.a": {"on": True}})
+        self.registry(action="update", entity_id="light.new", old_entity_id="light.a")
+        self.assertEqual(["light.new", "light.b"], bond.members)
+        self.assertEqual({"light.new": {"on": True}}, bond.snapshots)
+        self.registry(action="update", entity_id="light.b")  # another change: nothing to do
+        self.assertEqual(["light.new", "light.b"], bond.members)
+
+    def test_members_removed_while_companion_was_not_running_are_dropped_at_start(self):
+        members = ["light.a", "light.gone", "light.yaml", "light.b"]
+        bond = self.load(*members, registered=["light.a", "light.gone", "light.b"])
+        self.assertEqual(["light.a", "light.yaml", "light.b"], bond.members)  # light.yaml never was in the registry
+        self.assertEqual(["light.a", "light.b"], bond.persist()["registered"])
 
 
 if __name__ == "__main__":

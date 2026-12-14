@@ -90,10 +90,15 @@ class BondManager:
         if saved is None:
             saved = await self._migrate()
         for bid, b in (saved.get("bonds") or {}).items():
-            if len(b.get("members") or []) >= 2:
-                self.bonds[bid] = Bond(self, bid, b)
+            # Members removed from Home Assistant while Companion was not running. One that never was in the
+            # registry can't be told from one that is still starting: it stays.
+            gone = [e for e in b.get("registered") or [] if not self._registered(e)]
+            members = [e for e in b.get("members") or [] if e not in gone]
+            if len(members) >= 2:
+                self.bonds[bid] = Bond(self, bid, {**b, "members": members})
         self._unsubs.append(self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._on_state))
         self._unsubs.append(self.hass.bus.async_listen("mobile_app_notification_action", self._on_notification_action))
+        self._unsubs.append(self.hass.bus.async_listen("entity_registry_updated", self._on_registry))
         for bond in self.bonds.values():
             bond.resume()
 
@@ -280,6 +285,23 @@ class BondManager:
 
     # ---- events
 
+    def _registered(self, entity_id: str) -> bool:
+        from homeassistant.helpers import entity_registry as er
+
+        return er.async_get(self.hass).async_get(entity_id) is not None
+
+    @callback
+    def _on_registry(self, event: Event) -> None:
+        """A member removed from Home Assistant leaves its bond; one with a new entity id stays in it."""
+        entity_id, old = event.data.get("entity_id"), event.data.get("old_entity_id")
+        gone = entity_id if event.data.get("action") == "remove" else old
+        if not gone or (bond := self.bond_of(gone)) is None:
+            return
+        if gone == old and self.bond_of(entity_id) is None:
+            bond.rename(old, entity_id)
+        else:
+            self.hass.async_create_task(bond.remove([gone], restore=False))
+
     @callback
     def _on_state(self, event: Event) -> None:
         entity_id = event.data.get("entity_id")
@@ -363,7 +385,8 @@ class Bond:
         return " + ".join(self._friendly(e) for e in self.members) or "empty bond"
 
     def persist(self) -> dict:
-        return {"settings": self.d, "members": self.members, "snapshots": self.snapshots, "look": self.look, "effect": self.effect, "modes": self.modes}
+        return {"settings": self.d, "members": self.members, "snapshots": self.snapshots, "look": self.look, "effect": self.effect, "modes": self.modes,
+                "registered": [e for e in self.members if self.m._registered(e)]}
 
     def trace(self, kind: str, text: str, entity: str | None = None, trigger: str = "") -> None:
         self.m.trace(self, kind, text, entity, trigger)
@@ -605,6 +628,22 @@ class Bond:
             return
         self.refresh()
         self.m.changed(self, entities)
+
+    def rename(self, old: str, new: str) -> None:
+        """A member's entity id changed."""
+        self.members[self.members.index(old)] = new
+        for kept in (self.snapshots, self._kept, self.frames):
+            if old in kept:
+                kept[new] = kept.pop(old)
+        if old in self._pending:
+            self._pending.pop(old)()
+        for q in self.m.questions.values():
+            if q["entity"] == old:
+                q["entity"] = new
+        self._transform = None
+        self.stop_tasks()
+        self.hass.loop.call_soon(self.resume)  # once the light itself has moved to the new id too
+        self.m.changed(self)
 
     # ---- changes by hand
 

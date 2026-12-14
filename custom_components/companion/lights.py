@@ -272,6 +272,29 @@ class LightHub:
         a = state.attributes if state is not None else {}
         return not a.get("entity_id") and not ("original" in a and "bond_keep" in a)  # not a light group, not ours
 
+    def exists(self, entity_id: str) -> bool:
+        """Whether Home Assistant still has this light (one that is only unavailable still exists)."""
+        from homeassistant.helpers import entity_registry as er
+
+        entry = er.async_get(self.hass).async_get(entity_id)
+        if entry is not None:
+            return entry.disabled_by is None
+        return entity_id not in self.gone and self.hass.states.get(entity_id) is not None
+
+    def forget(self, entity_id: str) -> None:
+        """A light was removed from Home Assistant. Its calibration stays saved (it takes long to make) and counts
+        again if a light with the same entity id comes back; until then it is not shown."""
+        self.gone.add(entity_id)
+        if entity_id in self.hidden:
+            self.hidden.remove(entity_id)
+        self.renamed.pop(entity_id, None)
+        for key in ("no_bonds", "no_effects"):
+            self.settings[key] = [e for e in self.settings[key] if e != entity_id]
+        if (d := self.drivers.pop(entity_id, None)) is not None:
+            d.stop_effect()
+        self.changed()
+        self.hass.bus.async_fire("companion_bonds_updated", {"bond": None})  # an open Lights page shows it
+
     def frame_shown(self, entity_id: str) -> None:
         """An effect frame went out: the Companion light shows the colour it is fading to. Many bulbs (Matter ones
         especially) report nothing while they fade, so their own state would stay on an old colour."""
@@ -457,9 +480,15 @@ class LightHub:
                 d.resume = None
 
     def renamed_light(self, old: str, new: str) -> None:
-        """A light's entity id changed: it stays left out."""
+        """A light's entity id changed: it stays left out, and keeps its calibration."""
         for key in ("no_bonds", "no_effects"):
             self.settings[key] = [new if e == old else e for e in self.settings[key]]
+        if any(old in (p["a"], p["b"]) for p in self.pairs):
+            # A pair left by an earlier light with the new id gives way to this light's own.
+            self.pairs = [{**p, "a": new if p["a"] == old else p["a"], "b": new if p["b"] == old else p["b"]}
+                          for p in self.pairs if new not in (p["a"], p["b"])]
+            self.calibration = cal.Calibration(self.pairs)
+        self.changed()
 
     # ---- calibration
 

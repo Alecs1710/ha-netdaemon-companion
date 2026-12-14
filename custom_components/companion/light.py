@@ -45,6 +45,7 @@ def _clean_up(hass: HomeAssistant, hub) -> None:
             continue
         orig = reg.async_get(e.unique_id[6:])
         if orig is None or orig.platform == DOMAIN:
+            hub.gone.add(e.entity_id)
             reg.async_remove(e.entity_id)
             continue
         change = {}
@@ -91,10 +92,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
             c.lights.gone.discard(entity_id)
             add([e for e in _originals(hass) if e == entity_id])
         elif action == "remove" and (w := c.lights.wrappers.pop(entity_id, None)) is not None:
-            c.lights.gone.add(entity_id)
-            if entity_id in c.lights.hidden:
-                c.lights.hidden.remove(entity_id)
-            c.lights.renamed.pop(entity_id, None)
+            c.lights.forget(entity_id)
             reg = er.async_get(hass)
             if w.entity_id and reg.async_get(w.entity_id):
                 reg.async_remove(w.entity_id)

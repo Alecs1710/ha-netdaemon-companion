@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.4.2
+
+- **Lights that no longer exist are no longer shown** in Lights, Calibration and Settings. A light or other entity removed from Home Assistant also leaves its bond. Its calibration stays saved, and is used again if a light with the same entity id comes back.
+- **Fixed: changing a light's entity id broke its bond and its calibration**, which kept pointing at the old id. Both now follow the new one, and so do bonds of other entities.
+
 ## 3.4.1
 
 - **Fixed: removing a light could make Companion create lights without end** (`light.x_companion_companion_companion…`) until Home Assistant stopped it. While a light was being removed, Companion took its own light for a new one. It no longer does, and the extra lights are removed when Home Assistant starts.

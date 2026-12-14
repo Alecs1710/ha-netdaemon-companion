@@ -514,13 +514,14 @@ async def ws_apply(hass, connection, msg):
 def _lights_info(hass) -> dict:
     c = _companion(hass)
     hub = c.lights
-    lights = sorted({*hub.wrappers, *(m for b in c.bonds.bonds.values() if b.kind == "light" for m in b.members)})
+    wrappers = {e: w for e, w in sorted(hub.wrappers.items()) if hub.exists(e)}
+    lights = sorted({*wrappers, *(m for b in c.bonds.bonds.values() if b.kind == "light" for m in b.members)})
     return {
         "bonds": [b.info() for b in sorted(c.bonds.bonds.values(), key=lambda b: b.name.lower())],
         "effects": sorted(hub.effects.values(), key=lambda e: e["name"].lower()),
         "plays": {e["id"]: [x for x in lights if hub.plays(x, e)] for e in hub.effects.values()},
-        "pairs": [{"a": p["a"], "b": p["b"], "color": len(p.get("color") or []), "bright": len(p.get("bright") or []), "white": len(p.get("white") or [])} for p in hub.pairs],
-        "settings": hub.settings,
+        "pairs": [{"a": p["a"], "b": p["b"], "color": len(p.get("color") or []), "bright": len(p.get("bright") or []), "white": len(p.get("white") or [])} for p in hub.pairs if hub.exists(p["a"]) and hub.exists(p["b"])],
+        "settings": {**hub.settings, **{k: [e for e in hub.settings[k] if hub.exists(e)] for k in ("no_bonds", "no_effects")}},
         "lights": [
             {
                 "entity_id": real,
@@ -529,7 +530,7 @@ def _lights_info(hass) -> dict:
                 "speed": hub.drivers[real].effect_speed if real in hub.drivers else 1.0,
                 "direction": hub.drivers[real].effect_direction if real in hub.drivers else "forward",
             }
-            for real, w in sorted(hub.wrappers.items())
+            for real, w in wrappers.items()
         ],
     }
 
