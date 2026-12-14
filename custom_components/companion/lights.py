@@ -26,6 +26,7 @@ from homeassistant.helpers.storage import Store as HaStore
 from . import bond_logic as bl
 from . import calibration as cal
 from . import effects as fx
+from .archive import Archive, PREFIX
 
 _LOGGER = logging.getLogger(__name__)
 ECHO_SECONDS = 2.5  # reports this soon after Companion's command are the device answering it
@@ -246,6 +247,8 @@ class LightHub:
         self.folder = base / "effects"
         self._store = HaStore(hass, 1, "companion.lights")
         self.settings: dict = dict(DEFAULT_SETTINGS)
+        self.archive = Archive(self)
+        self._legacy_lights: set[str] = set()
         self.pairs: list[dict] = []
         self.calibration = cal.Calibration([])
         self.effects: dict[str, dict] = {}
@@ -272,26 +275,38 @@ class LightHub:
         a = state.attributes if state is not None else {}
         return not a.get("entity_id") and not ("original" in a and "bond_keep" in a)  # not a light group, not ours
 
+    def registered(self, entity_id: str) -> bool:
+        from homeassistant.helpers import entity_registry as er
+
+        return er.async_get(self.hass).async_get(entity_id) is not None
+
     def exists(self, entity_id: str) -> bool:
         """Whether Home Assistant still has this light (one that is only unavailable still exists)."""
         from homeassistant.helpers import entity_registry as er
 
+        if entity_id.startswith(PREFIX):
+            return False
         entry = er.async_get(self.hass).async_get(entity_id)
         if entry is not None:
             return entry.disabled_by is None
         return entity_id not in self.gone and self.hass.states.get(entity_id) is not None
 
-    def forget(self, entity_id: str) -> None:
-        """A light was removed from Home Assistant. Its calibration stays saved (it takes long to make) and counts
-        again if a light with the same entity id comes back; until then it is not shown."""
+    def forget(self, entity_id: str, bond: dict | None = None) -> None:
+        """Save the light before clearing everything tied to its old entity id."""
+        if entity_id in self.gone:
+            return
         self.gone.add(entity_id)
+        if d := self.drivers.get(entity_id):
+            d.stop_effect()
+        self.archive.add(entity_id, bond)
+        self.archive.known.pop(entity_id, None)
+        self.calibrating.discard(entity_id)
         if entity_id in self.hidden:
             self.hidden.remove(entity_id)
         self.renamed.pop(entity_id, None)
         for key in ("no_bonds", "no_effects"):
             self.settings[key] = [e for e in self.settings[key] if e != entity_id]
-        if (d := self.drivers.pop(entity_id, None)) is not None:
-            d.stop_effect()
+        self.drivers.pop(entity_id, None)
         self.changed()
         self.hass.bus.async_fire("companion_bonds_updated", {"bond": None})  # an open Lights page shows it
 
@@ -334,10 +349,12 @@ class LightHub:
     async def async_load(self) -> None:
         saved = await self._store.async_load() or {}
         self.settings = {**DEFAULT_SETTINGS, **(saved.get("settings") or {})}
+        self.archive.entries = saved.get("archive") or {}
+        self.archive.known = saved.get("known") or {}
         self.pairs = list(saved.get("pairs") or [])
         self.hidden = list(saved.get("hidden") or [])
         self.renamed = {k: dict(v) for k, v in (saved.get("renamed") or {}).items() if isinstance(v, dict)}
-        self.calibration = cal.Calibration(self.pairs)
+        self._refresh_calibration()
         self.effects = {e["id"]: e for e in await self.hass.async_add_executor_job(self._read_effects)}
         self._unsubs.append(self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._on_state))
         for entity_id, modes in (saved.get("modes") or {}).items():
@@ -350,14 +367,29 @@ class LightHub:
                 d.effect_speed = max(0.1, min(10.0, float(cfg["speed"])))
             if cfg.get("direction") in ("forward", "reverse"):
                 d.effect_direction = cfg["direction"]
+        if "known" not in saved:
+            # Older versions left calibration behind under the removed light's entity id.
+            self._legacy_lights = {e for p in self.pairs for e in (p["a"], p["b"])}
+            self._legacy_lights.update(self.drivers)
+            self._legacy_lights.update(self.settings["no_bonds"])
+            self._legacy_lights.update(self.settings["no_effects"])
         for entity_id, effect_id in (saved.get("running") or {}).items():
             st = self.hass.states.get(entity_id)
             base = self.driver(entity_id).current() if st else {}
             if base.get("on"):
                 self.driver(entity_id).start_effect(effect_id, base)
 
+    @callback
+    def check_legacy_lights(self, _event=None) -> None:
+        """Wait for state-only lights to start before checking data from before the archive."""
+        for e in self._legacy_lights:
+            if e.startswith("light.") and not self.registered(e) and not self.exists(e) and not self.is_bonded(e):
+                self.forget(e)
+        self._legacy_lights.clear()
+
     def _persist(self) -> dict:
-        return {"settings": self.settings, "pairs": self.pairs, "hidden": self.hidden, "renamed": self.renamed,
+        return {"archive": self.archive.entries, "known": self.archive.known,
+                "settings": self.settings, "pairs": self.pairs, "hidden": self.hidden, "renamed": self.renamed,
                 "running": {e: d.effect for e, d in self.drivers.items() if d.effect},
                 "modes": {e: d.modes for e, d in self.drivers.items() if d.modes},
                 "light_effects": {
@@ -366,8 +398,11 @@ class LightHub:
                     if d.effect_speed != 1.0 or d.effect_direction != "forward"
                 }}
 
-    def changed(self) -> None:
+    def save_soon(self) -> None:
         self._store.async_delay_save(self._persist, 1)
+
+    def changed(self) -> None:
+        self.save_soon()
         for listener in list(self.listeners):
             listener()
         self.hass.bus.async_fire("companion_lights_updated", {})
@@ -483,21 +518,35 @@ class LightHub:
         """A light's entity id changed: it stays left out, and keeps its calibration."""
         for key in ("no_bonds", "no_effects"):
             self.settings[key] = [new if e == old else e for e in self.settings[key]]
-        if any(old in (p["a"], p["b"]) for p in self.pairs):
-            # A pair left by an earlier light with the new id gives way to this light's own.
-            self.pairs = [{**p, "a": new if p["a"] == old else p["a"], "b": new if p["b"] == old else p["b"]}
-                          for p in self.pairs if new not in (p["a"], p["b"])]
-            self.calibration = cal.Calibration(self.pairs)
+        self.archive.known.pop(old, None)
+        self.archive.replace(old, new)
+        self.move_calibration(old, new)
         self.changed()
 
     # ---- calibration
+
+    def _refresh_calibration(self) -> None:
+        # Archived lights cannot act as intermediate steps in a calibration chain.
+        self.calibration = cal.Calibration([p for p in self.pairs if not p["a"].startswith(PREFIX) and not p["b"].startswith(PREFIX)])
+
+    def drop_calibration(self, key: str) -> None:
+        self.pairs = [p for p in self.pairs if key not in (p["a"], p["b"])]
+        self._refresh_calibration()
+
+    def move_calibration(self, old: str, new: str) -> None:
+        """Keep unrelated pairs. An imported pair wins over one for the same two lights."""
+        moved = [{**p, "a": new if p["a"] == old else p["a"], "b": new if p["b"] == old else p["b"]}
+                 for p in self.pairs if old in (p["a"], p["b"]) and new not in (p["a"], p["b"])]
+        replaced = {frozenset((p["a"], p["b"])) for p in moved}
+        self.pairs = [p for p in self.pairs if old not in (p["a"], p["b"]) and frozenset((p["a"], p["b"])) not in replaced] + moved
+        self._refresh_calibration()
 
     def save_pair(self, pair: dict) -> None:
         a, b = pair["a"], pair["b"]
         self.pairs = [p for p in self.pairs if {p["a"], p["b"]} != {a, b}]
         if pair.get("color") or pair.get("bright") or pair.get("white"):
             self.pairs.append({k: pair.get(k) or [] for k in ("color", "bright", "white")} | {"a": a, "b": b})
-        self.calibration = cal.Calibration(self.pairs)
+        self._refresh_calibration()
         self.changed()
 
     def pair(self, a: str, b: str) -> dict | None:

@@ -378,6 +378,38 @@ test("saving replaces new with the real id and keeps the editor open", async () 
   assert.equal(location.pathname, "/companion/automations");
 });
 
+test("Removed lights suggests a match and confirms imports and deletions", async () => {
+  const p = await panel(undefined, "/lights/settings");
+  const answer = p._hass.callWS, calls = [];
+  const key = "archived.one";
+  const archive = [{ key, name: "Lamp", entity_id: "light.old", removed: "2026-01-01T10:00:00Z", match: "light.new",
+    bonded: ["Desk"], calibrated: ["Shelf"], left_out: ["no_effects"], speed: 2, direction: "reverse", modes: 1 }];
+  p._hass.callWS = async (m) => {
+    if (m.type === "companion/lights") return { ...await answer(m), lights: [{ entity_id: "light.new" }], archive };
+    if (m.type.startsWith("companion/archive/")) { calls.push({ ...m }); return { ok: true }; }
+    return answer(m);
+  };
+  for (const sub of ["lights", "calibration", "effects"]) {
+    p._lightsSub = sub;
+    await p._lightsPage(p._body);
+    assert.doesNotMatch(p._body.text, /Removed lights|Lamp|light\.old|archived\.one/);
+  }
+  p._lightsSub = "settings";
+  await p._lightsPage(p._body);
+  assert.match(p._body.text, /Removed lights.*Lamp.*Bonded with Desk.*Calibrated with Shelf.*Left out of effects.*reverse.*Saved colours/);
+  const button = (root, label) => [...root.all()].find((n) => n.tag === "ha-button" && n.text.trim() === label);
+  button(p._body, "Import into…").click();
+  assert.equal([...p._modalEl.all()].find((n) => n.tag === "ha-form").data.entity_id, "light.new");
+  button(p._modalEl, "Import").click();
+  await assertDrawn(p);
+  assert.deepEqual(calls, [{ type: "companion/archive/import", key, entity_id: "light.new" }]);
+  button(p._body, "Delete").click();
+  assert.equal(calls.length, 1);
+  button(p._modalEl, "Delete").click();
+  await assertDrawn(p);
+  assert.deepEqual(calls[1], { type: "companion/archive/delete", key });
+});
+
 test("creating a bond reuses the dialog entry", async () => {
   const p = await panel(undefined, "/lights/lights");
   const answer = p._hass.callWS;

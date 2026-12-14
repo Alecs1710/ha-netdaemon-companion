@@ -72,6 +72,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         new = [CompanionLight(c, e) for e in entity_ids if e not in c.lights.wrappers]
         for w in new:
             c.lights.wrappers[w.original] = w
+            c.lights.archive.remember(w.original)
         if new:
             async_add_entities(new)
             c.lights.apply_hiding()
@@ -116,6 +117,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
                 reg_entry = er.async_get(hass).async_get(entity_id)
                 if reg_entry is not None and reg_entry.device_id:
                     w.device_entry = dr.async_get(hass).async_get(reg_entry.device_id)
+                c.lights.archive.remember(entity_id)
                 c.lights.apply_original_names([entity_id])
                 if w.hass:
                     w.async_write_ha_state()
@@ -138,6 +140,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
             if (e is not None and e.device_id == device_id) or (w.device_entry is not None and w.device_entry.id == device_id):
                 if dev is not None:
                     w.device_entry = dev
+                c.lights.archive.remember(orig)
                 c.lights.apply_original_names([orig])
                 if w.hass:
                     w.async_write_ha_state()
@@ -147,8 +150,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     @callback
     def started(_event: Event) -> None:
         add(_originals(hass))
+        c.lights.check_legacy_lights()
 
-    entry.async_on_unload(hass.bus.async_listen("homeassistant_started", started))
+    if hass.is_running:
+        c.lights.check_legacy_lights()
+    else:
+        entry.async_on_unload(hass.bus.async_listen("homeassistant_started", started))
 
 
 class CompanionLight(LightEntity):

@@ -169,7 +169,7 @@ def _register_commands(hass: HomeAssistant) -> None:
     for command in (
         ws_status, ws_netdaemon, ws_netdaemon_action, ws_netdaemon_log, ws_list, ws_get, ws_save, ws_delete,
         ws_export, ws_import, ws_preview, ws_traces, ws_traces_clear, ws_manifest, ws_pending, ws_apply, ws_command,
-        ws_lights, ws_bond_create, ws_bond_leave, ws_bond_settings, ws_bond_answer,
+        ws_lights, ws_archive_import, ws_archive_delete, ws_bond_create, ws_bond_leave, ws_bond_settings, ws_bond_answer,
         ws_effect_save, ws_effect_delete, ws_effect_try, ws_calibration_show, ws_calibration_save, ws_calibration_pair, ws_calibration_done,
         ws_light_settings, ws_light_effect_settings,
         ws_versions, ws_version, ws_discard, ws_live,
@@ -517,6 +517,7 @@ def _lights_info(hass) -> dict:
     wrappers = {e: w for e, w in sorted(hub.wrappers.items()) if hub.exists(e)}
     lights = sorted({*wrappers, *(m for b in c.bonds.bonds.values() if b.kind == "light" for m in b.members)})
     return {
+        "archive": hub.archive.info(),
         "bonds": [b.info() for b in sorted(c.bonds.bonds.values(), key=lambda b: b.name.lower())],
         "effects": sorted(hub.effects.values(), key=lambda e: e["name"].lower()),
         "plays": {e["id"]: [x for x in lights if hub.plays(x, e)] for e in hub.effects.values()},
@@ -540,6 +541,31 @@ def _lights_info(hass) -> dict:
 @websocket_api.async_response
 async def ws_lights(hass, connection, msg):
     connection.send_result(msg["id"], _lights_info(hass))
+
+
+@websocket_api.websocket_command({vol.Required("type"): "companion/archive/import", vol.Required("key"): str, vol.Required("entity_id"): str})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_archive_import(hass, connection, msg):
+    c = _companion(hass)
+    try:
+        await c.lights.archive.import_to(msg["key"], _originals(hass, [msg["entity_id"]])[0], c.bonds)
+    except (ValueError, BondError) as e:
+        connection.send_result(msg["id"], {"ok": False, "problems": [str(e)]})
+        return
+    connection.send_result(msg["id"], {"ok": True})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "companion/archive/delete", vol.Required("key"): str})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_archive_delete(hass, connection, msg):
+    try:
+        _companion(hass).lights.archive.delete(msg["key"])
+    except ValueError as e:
+        connection.send_result(msg["id"], {"ok": False, "problems": [str(e)]})
+        return
+    connection.send_result(msg["id"], {"ok": True})
 
 
 @websocket_api.websocket_command({vol.Required("type"): "companion/bonds/create", vol.Required("entity_ids"): [str], vol.Optional("settings"): dict, vol.Optional("keep"): vol.Any(str, None), vol.Optional("start"): vol.Any(str, None)})

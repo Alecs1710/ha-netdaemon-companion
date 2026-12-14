@@ -1,4 +1,4 @@
-"""Removing a light removes its Companion light, and nothing else happens: Companion must not take its own light
+"""Removing a light removes its Companion light and archives its settings. Companion must not take its own light
 (which still reports while it is being removed) for a new one.
 
 Home Assistant is replaced by small stand-ins for its registry, states and events."""
@@ -91,6 +91,7 @@ with mock.patch.dict(sys.modules, MODULES):
 class Hass:
     """Registry, states and events; what is added or removed happens a moment later, as in Home Assistant."""
     def __init__(self, *originals):
+        self.is_running = True
         self.reg, self.data, self.listeners, self.state, self.entities, self.later = Registry(self), {}, {}, {}, {}, []
         self.states = types.SimpleNamespace(get=self.state.get, async_all=lambda d: list(self.state.values()))
         self.bus = types.SimpleNamespace(async_listen=self.listen, async_fire=lambda *a: None)
@@ -160,6 +161,7 @@ class LightRemovalTests(unittest.TestCase):
         hass.run()
         self.assertEqual(["light.b_companion"], self.ours(hass))
         self.assertEqual(["light.b"], list(hass.hub.wrappers))
+        self.assertEqual({}, hass.hub.archive.entries)
 
     def test_a_light_that_is_added_again_gets_a_companion_light_again(self):
         hass = Hass("light.a")
@@ -229,6 +231,173 @@ class BondMembersTests(unittest.TestCase):
 
     def registry(self, **data):
         self.hass.listeners["entity_registry_updated"](types.SimpleNamespace(data=data))
+
+    def remove_light(self, entity_id):
+        # The bond listener is registered before the light platform's listener.
+        self.registry(action="remove", entity_id=entity_id)
+        self.hass.reg.async_remove(entity_id)
+        self.hass.run()
+        return next(k for k, v in self.hass.hub.archive.entries.items() if v["entity_id"] == entity_id)
+
+    def restore(self, key, target):
+        with mock.patch.object(bonds.Bond, "refresh"):
+            asyncio.run(self.hass.hub.archive.import_to(key, target, self.manager))
+
+    def test_reused_id_inherits_nothing_until_import(self):
+        hub = self.hass.hub
+        self.hass.reg.entities["light.a"].name = "Lamp"
+        self.hass.start()
+        self.load("light.a", "light.b", settings={"effect_speed": 3})
+        hub.settings["no_effects"] = ["light.a"]
+        hub.set_light_effect_settings("light.a", 2, "reverse")
+        hub.driver("light.a").modes = {"": {"hs_color": [30, 50]}}
+        hub.save_pair({"a": "light.a", "b": "light.b", "bright": [{"a": 1, "b": 2}]})
+        key = self.remove_light("light.a")
+        self.assertEqual({}, self.manager.bonds)
+        self.assertEqual([], hub.calibration.pairs)
+        self.assertFalse(hub.exists(key))
+        self.assertEqual([key, "light.b"], hub.archive.entries[key]["bond"]["members"])
+        self.assertEqual("Lamp", hub.archive.info()[0]["name"])
+        self.hass.reg.entities["light.a"] = Entry("light.a", "matter", "new")
+        self.hass.listeners["registry"](types.SimpleNamespace(data={"action": "create", "entity_id": "light.a"}))
+        self.hass.run()
+        self.assertEqual("light.a", hub.archive.info()[0]["match"])
+        self.assertEqual(1, hub.driver("light.a").effect_speed)
+        self.assertEqual({}, hub.driver("light.a").modes)
+        self.assertIsNone(hub.pair("light.a", "light.b"))
+        self.assertEqual([], hub.settings["no_effects"])
+        self.restore(key, "light.a")
+        self.assertEqual({}, hub.archive.entries)
+        self.assertEqual(3, self.manager.bond_of("light.a").d["effect_speed"])
+        self.assertEqual(["light.a"], hub.settings["no_effects"])
+        self.assertEqual(2, hub.driver("light.a").effect_speed)
+        self.assertEqual("reverse", hub.driver("light.a").effect_direction)
+        self.assertEqual([30, 50], hub.driver("light.a").modes[""]["hs_color"])
+        self.assertEqual([{"a": 1, "b": 2}], hub.pair("light.a", "light.b")["bright"])
+
+    def test_both_removed_then_imported_into_different_lights(self):
+        self.hass.start()
+        self.load("light.a", "light.b")
+        hub = self.hass.hub
+        hub.save_pair({"a": "light.a", "b": "light.b", "bright": [{"a": 1, "b": 2}]})
+        a, b = self.remove_light("light.a"), self.remove_light("light.b")
+        self.assertEqual([a, b], hub.archive.entries[b]["bond"]["members"])
+        self.assertIsNotNone(hub.pair(a, b))
+        self.restore(b, "light.c")
+        self.assertEqual({}, self.manager.bonds)
+        self.hass.reg.entities["light.d"] = Entry("light.d", "matter", "new")
+        self.hass.listeners["registry"](types.SimpleNamespace(data={"action": "create", "entity_id": "light.d"}))
+        self.hass.run()
+        self.restore(a, "light.d")
+        self.assertIsNotNone(hub.pair("light.d", "light.c"))
+        self.assertEqual({"light.d", "light.c"}, set(self.manager.bond_of("light.c").members))
+
+    def test_delete_removes_only_that_lights_references(self):
+        self.hass.start()
+        self.load("light.a", "light.b")
+        hub = self.hass.hub
+        hub.save_pair({"a": "light.a", "b": "light.b", "bright": [{"a": 1, "b": 2}]})
+        a, b = self.remove_light("light.a"), self.remove_light("light.b")
+        hub.archive.delete(a)
+        self.assertEqual([], hub.pairs)
+        self.assertEqual([b], list(hub.archive.entries))
+        self.assertEqual([b], hub.archive.entries[b]["bond"]["members"])
+        with self.assertRaises(ValueError):
+            hub.archive.delete("light.c")
+
+    def test_exclusions_alone_are_saved_and_restored(self):
+        self.hass.start()
+        self.load("light.b", "light.c")
+        hub = self.hass.hub
+        hub.settings["no_bonds"] = ["light.a"]
+        hub.settings["no_effects"] = ["light.a"]
+        key = self.remove_light("light.a")
+        self.assertEqual(["no_bonds", "no_effects"], hub.archive.info()[0]["left_out"])
+        self.assertEqual([], hub.settings["no_bonds"])
+        self.assertEqual([], hub.settings["no_effects"])
+        self.hass.reg.entities["light.d"] = Entry("light.d", "matter", "new")
+        self.hass.listeners["registry"](types.SimpleNamespace(data={"action": "create", "entity_id": "light.d"}))
+        self.hass.run()
+        self.restore(key, "light.d")
+        self.assertEqual(["light.d"], hub.settings["no_bonds"])
+        self.assertEqual(["light.d"], hub.settings["no_effects"])
+
+    def test_both_members_missing_at_startup_share_archive_keys(self):
+        self.load("light.old", "light.other", registered=["light.old", "light.other"])
+        self.assertEqual({}, self.manager.bonds)
+        entries = self.hass.hub.archive.entries
+        self.assertEqual(2, len(entries))
+        for entry in entries.values():
+            self.assertEqual(set(entries), set(entry["bond"]["members"]))
+
+    def test_import_keeps_targets_bond(self):
+        self.hass.start()
+        self.load("light.a", "light.b")
+        key = self.remove_light("light.a")
+        self.manager.bonds["new"] = bonds.Bond(self.manager, "new", {"members": ["light.b", "light.c"]})
+        self.restore(key, "light.c")
+        self.assertEqual(["new"], list(self.manager.bonds))
+        self.assertEqual(["light.b", "light.c"], self.manager.bonds["new"].members)
+
+    def test_offline_removal_uses_saved_identity_and_mode_colours(self):
+        self.hass.start()
+        hub = self.hass.hub
+        self.hass.reg.entities["light.a"].name = "Lamp"
+        hub.wrappers["light.a"].device_entry = types.SimpleNamespace(identifiers={("test", "one")})
+        hub.archive.remember("light.a")
+        hub.driver("light.a").modes = {"": {"color_temp_kelvin": 3000}}
+        saved = hub._persist()
+        self.hass = Hass("light.b", "light.c")
+        hub = self.hass.hub
+        hub._store.async_load = mock.AsyncMock(return_value=saved)
+        self.hass.async_add_executor_job = mock.AsyncMock(return_value=[])
+        asyncio.run(hub.async_load())
+        self.manager = bonds.BondManager(self.hass, pathlib.Path("."), hub)
+        self.load("light.b", "light.c")
+        self.hass.start()
+        hub.wrappers["light.c"].device_entry = types.SimpleNamespace(identifiers={("test", "one")})
+        entry, = hub.archive.info()
+        self.assertEqual(("Lamp", "light.c", 1), (entry["name"], entry["match"], entry["modes"]))
+        self.assertNotIn("light.a", hub._persist()["known"])
+        self.assertIn(entry["key"], hub._persist()["archive"])
+
+    def test_legacy_missing_calibration_waits_for_startup_and_skips_disabled_lights(self):
+        hub = self.hass.hub
+        self.hass.is_running = False
+        self.hass.reg.entities["light.b"].disabled_by = "user"
+        pairs = [{"a": "light.old", "b": "light.b", "bright": [{"a": 1, "b": 2}]}]
+        hub._store.async_load = mock.AsyncMock(return_value={"pairs": pairs})
+        self.hass.async_add_executor_job = mock.AsyncMock(return_value=[])
+        asyncio.run(hub.async_load())
+        self.hass.start()
+        self.assertEqual({}, hub.archive.entries)
+        self.hass.listeners["homeassistant_started"](None)
+        entry, = hub.archive.info()
+        self.assertEqual("light.old", entry["entity_id"])
+        self.assertIsNotNone(hub.pair(entry["key"], "light.b"))
+
+    def test_import_rejoins_surviving_bond_and_preserves_unrelated_pairs(self):
+        self.hass.reg.entities["light.d"] = Entry("light.d", "matter", "new")
+        self.hass.start()
+        hub = self.hass.hub
+        bond = self.load("light.a", "light.b", "light.c")
+        hub.save_pair({"a": "light.a", "b": "light.b", "bright": [{"a": 1, "b": 2}]})
+        hub.save_pair({"a": "light.d", "b": "light.c", "bright": [{"a": 3, "b": 4}]})
+        key = self.remove_light("light.a")
+        with self.assertRaises(ValueError):
+            self.restore(key, "light.missing")
+        self.restore(key, "light.d")
+        self.assertIs(bond, self.manager.bond_of("light.d"))
+        self.assertEqual(2, len(hub.calibration.pairs))
+
+    def test_import_does_not_join_a_former_partners_new_bond(self):
+        self.hass.reg.entities["light.d"] = Entry("light.d", "matter", "new")
+        self.hass.start()
+        self.load("light.a", "light.b")
+        key = self.remove_light("light.a")
+        self.manager.bonds["new"] = bonds.Bond(self.manager, "new", {"members": ["light.b", "light.c"]})
+        self.restore(key, "light.d")
+        self.assertIsNone(self.manager.bond_of("light.d"))
 
     def test_a_removed_member_leaves_and_the_last_one_is_no_bond(self):
         bond = self.load("light.a", "light.b", "light.c")

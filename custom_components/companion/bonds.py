@@ -89,13 +89,28 @@ class BondManager:
         saved = await self._state.async_load()
         if saved is None:
             saved = await self._migrate()
+        missing = {e for e in self.hub.archive.known if not self.hub.registered(e)}
+        pruned = False
         for bid, b in (saved.get("bonds") or {}).items():
             # Members removed from Home Assistant while Companion was not running. One that never was in the
             # registry can't be told from one that is still starting: it stays.
-            gone = [e for e in b.get("registered") or [] if not self._registered(e)]
+            gone = [e for e in b.get("members") or [] if e in missing or (e in (b.get("registered") or []) and not self.hub.registered(e))]
+            if gone:
+                pruned = True
+                for e in gone:
+                    if e.startswith("light."):
+                        # The first snapshot includes all members. Later removals follow its archive keys.
+                        snapshot = {"id": bid, "settings": b.get("settings") or {}, "members": b["members"]}
+                        self.hub.forget(e, snapshot if e == gone[0] else None)
+                        missing.discard(e)
             members = [e for e in b.get("members") or [] if e not in gone]
             if len(members) >= 2:
-                self.bonds[bid] = Bond(self, bid, {**b, "members": members})
+                snapshots = {e: v for e, v in (b.get("snapshots") or {}).items() if e in members}
+                self.bonds[bid] = Bond(self, bid, {**b, "members": members, "snapshots": snapshots})
+        for e in missing:
+            self.hub.forget(e)
+        if pruned:
+            self.changed()
         self._unsubs.append(self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._on_state))
         self._unsubs.append(self.hass.bus.async_listen("mobile_app_notification_action", self._on_notification_action))
         self._unsubs.append(self.hass.bus.async_listen("entity_registry_updated", self._on_registry))
@@ -285,22 +300,22 @@ class BondManager:
 
     # ---- events
 
-    def _registered(self, entity_id: str) -> bool:
-        from homeassistant.helpers import entity_registry as er
-
-        return er.async_get(self.hass).async_get(entity_id) is not None
-
     @callback
     def _on_registry(self, event: Event) -> None:
         """A member removed from Home Assistant leaves its bond; one with a new entity id stays in it."""
         entity_id, old = event.data.get("entity_id"), event.data.get("old_entity_id")
         gone = entity_id if event.data.get("action") == "remove" else old
-        if not gone or (bond := self.bond_of(gone)) is None:
+        if not gone:
+            return
+        bond = self.bond_of(gone)
+        if gone != old and gone.startswith("light.") and (bond or gone in self.hub.wrappers or gone in self.hub.archive.known):
+            self.hub.forget(gone, {"id": bond.id, "settings": bond.d, "members": bond.members} if bond else None)
+        if bond is None:
             return
         if gone == old and self.bond_of(entity_id) is None:
             bond.rename(old, entity_id)
         else:
-            self.hass.async_create_task(bond.remove([gone], restore=False))
+            bond.detach([gone], restore=False)
 
     @callback
     def _on_state(self, event: Event) -> None:
@@ -386,7 +401,7 @@ class Bond:
 
     def persist(self) -> dict:
         return {"settings": self.d, "members": self.members, "snapshots": self.snapshots, "look": self.look, "effect": self.effect, "modes": self.modes,
-                "registered": [e for e in self.members if self.m._registered(e)]}
+                "registered": [e for e in self.members if self.hub.registered(e)]}
 
     def trace(self, kind: str, text: str, entity: str | None = None, trigger: str = "") -> None:
         self.m.trace(self, kind, text, entity, trigger)
@@ -611,6 +626,10 @@ class Bond:
         self.trace("action", f"Merged with the bond {other.name}")
 
     async def remove(self, entities: list[str], restore: bool = True) -> None:
+        self.detach(entities, restore)
+
+    def detach(self, entities: list[str], restore: bool) -> None:
+        """Finish registry removals before another light can take the same id."""
         for e in entities:
             if e not in self.members:
                 continue

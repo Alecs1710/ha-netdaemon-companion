@@ -1404,8 +1404,47 @@ class CompanionPanel extends HTMLElement {
         el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Lights left out" })), el("div", { class: "card-content" }, leftOut)),
         el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Lights & Identity" })), el("div", { class: "card-content" }, lightSettings)),
         el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Bonding Defaults" })), el("div", { class: "card-content" }, bondSettings)));
+      if (info.archive?.length) cards.push(this._removedLights(info));
     }
     view.replaceChildren(...this._questionAlerts(info.bonds), nav, ...cards);
+  }
+
+  _removedLights(info) {
+    const rows = info.archive.map((a) => {
+      const details = [a.entity_id, `Removed ${new Date(a.removed).toLocaleString()}`];
+      if (a.bonded.length) details.push(`Bonded with ${a.bonded.join(", ")}`);
+      if (a.calibrated.length) details.push(`Calibrated with ${a.calibrated.join(", ")}`);
+      if (a.left_out.length) details.push(`Left out of ${a.left_out.map((k) => k === "no_bonds" ? "bonds" : "effects").join(" and ")}`);
+      if (a.speed !== 1 || a.direction !== "forward") details.push(`Effects at ${a.speed}×, ${a.direction}`);
+      if (a.modes) details.push(`Saved colours for ${a.modes} ${a.modes === 1 ? "mode" : "modes"}`);
+      const open = () => this._archiveDialog(a, info.lights);
+      return this._item({ icon: MDI.bulb, head: a.name, sub: details.join(" · "), onclick: open,
+        end: el("div", { class: "buttons" },
+          el("ha-button", { appearance: "plain", onclick: open }, "Import into…"),
+          el("ha-button", { appearance: "plain", variant: "danger", onclick: () => this._archiveDialog(a, null) }, "Delete")) });
+    });
+    return el("ha-card", {}, el("div", { class: "card-header" }, el("h2", { text: "Removed lights" })), el("div", { class: "list" }, rows));
+  }
+
+  _archiveDialog(a, lights) {
+    let target = a.match;
+    const options = lights?.map(({ entity_id }) => ({ value: entity_id, label: `${this._name(entity_id)} (${entity_id})` }));
+    const form = lights?.length ? this._form([
+      { name: "entity_id", label: "Light", required: true, selector: { select: { mode: "dropdown", options } } },
+    ], { entity_id: target }, (v) => { target = v.entity_id; form.data = v; }) : null;
+    this._modal(lights ? `Import “${a.name}” into…` : "Delete removed light?",
+      el("p", { text: !lights ? `Delete “${a.name}” and its saved settings and calibration?` : !form ? "Set up a light first." :
+        "This replaces the light’s settings and matching calibration pairs. It keeps its current bond or rejoins the old one if possible." }),
+      form, el("div", { class: "buttons" },
+        el("ha-button", { appearance: "plain", onclick: () => this._closeModal() }, "Cancel"),
+        !lights || form ? el("ha-button", { variant: lights ? "brand" : "danger", onclick: async () => {
+          if (lights && !target) { this._toast("Choose a light."); return; }
+          const r = await this.ws(lights ? { type: "companion/archive/import", key: a.key, entity_id: target }
+            : { type: "companion/archive/delete", key: a.key });
+          this._closeModal();
+          if (!r.ok) this._toast((r.problems || []).join(" "));
+          this._renderBody();
+        } }, lights ? "Import" : "Delete") : null));
   }
 
   // Which lights an effect is offered to: "all lights", "no light", or their names.

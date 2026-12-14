@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.5.0
+
+- **Removed lights are archived, not forgotten.** When a light is removed from Home Assistant, Companion keeps what it knew: its bond, calibration, effect speed and direction, its colours per effect and whether it was left out of bonds or effects. It no longer shows anywhere else.
+- **Lights → Settings → Removed lights** lists them, with what each had. **Import into…** gives a light (suggested: the one with the same entity id, or the only light on the same device) its settings and calibration back and puts it back into its bond when it can; **Delete** forgets it.
+- A new light that happens to get an old entity id inherits nothing until you import.
+- Calibration that earlier versions left behind under a removed light's entity id is archived the first time this version starts.
+
 ## 3.4.2
 
 - **Lights that no longer exist are no longer shown** in Lights, Calibration and Settings. A light or other entity removed from Home Assistant also leaves its bond. Its calibration stays saved, and is used again if a light with the same entity id comes back.
