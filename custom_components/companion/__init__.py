@@ -235,7 +235,7 @@ def _register_services(hass: HomeAssistant) -> None:
             elif include_native:
                 pool = list(w.effect_list)
             else:
-                pool = ["None", *c.lights.effect_names()]
+                pool = ["None", *c.lights.effect_names(b.members if b is not None else [real])]
             if not pool:
                 continue
             current = w.effect or "None"
@@ -514,9 +514,11 @@ async def ws_apply(hass, connection, msg):
 def _lights_info(hass) -> dict:
     c = _companion(hass)
     hub = c.lights
+    lights = sorted({*hub.wrappers, *(m for b in c.bonds.bonds.values() if b.kind == "light" for m in b.members)})
     return {
         "bonds": [b.info() for b in sorted(c.bonds.bonds.values(), key=lambda b: b.name.lower())],
         "effects": sorted(hub.effects.values(), key=lambda e: e["name"].lower()),
+        "plays": {e["id"]: [x for x in lights if hub.plays(x, e)] for e in hub.effects.values()},
         "pairs": [{"a": p["a"], "b": p["b"], "color": len(p.get("color") or []), "bright": len(p.get("bright") or []), "white": len(p.get("white") or [])} for p in hub.pairs],
         "settings": hub.settings,
         "lights": [
@@ -576,7 +578,10 @@ async def ws_bond_settings(hass, connection, msg):
 @websocket_api.require_admin
 @websocket_api.async_response
 async def ws_effect_save(hass, connection, msg):
-    problems, d = await _companion(hass).lights.save_effect(msg["effect"], msg.get("original_id"))
+    c = _companion(hass)
+    problems, d = await c.lights.save_effect(msg["effect"], msg.get("original_id"))
+    if not problems:
+        await c.bonds.lights_changed()
     connection.send_result(msg["id"], {"ok": not problems, "problems": problems, "effect": d})
 
 
@@ -596,7 +601,11 @@ async def ws_effect_try(hass, connection, msg):
     c = _companion(hass)
     real = _originals(hass, [msg["entity_id"]])[0]
     effect = c.lights.effects.get(msg.get("effect_id") or "")
-    if (b := c.bonds.bond_of(real)) is not None:
+    b = c.bonds.bond_of(real)
+    if effect and not any(c.lights.plays(e, effect) for e in (b.members if b is not None else [real])):
+        connection.send_result(msg["id"], {"ok": False, "problems": ["This light can't play this effect, or is left out of effects (Settings)."]})
+        return
+    if b is not None:
         await b.set_look({"on": True, "effect": effect["name"] if effect else "None"}, why="Effect tried in Companion")
     else:
         d = c.lights.driver(real)
@@ -653,7 +662,15 @@ async def ws_calibration_done(hass, connection, msg):
 @websocket_api.require_admin
 @websocket_api.async_response
 async def ws_light_settings(hass, connection, msg):
-    await _companion(hass).lights.set_settings(msg["settings"])
+    c = _companion(hass)
+    settings = dict(msg["settings"])
+    before = {k: list(c.lights.settings[k]) for k in ("no_bonds", "no_effects")}
+    for k in before:
+        if isinstance(settings.get(k), list):
+            settings[k] = _originals(hass, settings[k])
+    await c.lights.set_settings(settings)
+    if before != {k: c.lights.settings[k] for k in before}:
+        await c.bonds.lights_changed()
     connection.send_result(msg["id"], _lights_info(hass))
 
 

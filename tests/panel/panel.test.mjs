@@ -464,3 +464,50 @@ test("Import rejects blank text locally and sends the current field without trim
   assert.equal(calls.length, 1);
   assert.deepEqual({ ...calls[0] }, { type: "companion/import", text });
 });
+
+// ---- the dashboard (companion-features.js)
+function features() {
+  const sandbox = { HTMLElement: Node, customElements: { get: () => class {}, define() {} }, document: { createElement: (t) => new Node(t) } };
+  sandbox.window = sandbox;
+  return vm.runInNewContext(read("companion-features.js") + "\n;({ lightGroups, CompanionBondFeature, cards: window.customCards })", sandbox);
+}
+const lamp = (name, attributes = {}, state = "on") => ({ entity_id: `light.${name}_companion`, state, attributes: { original: `light.${name}`, friendly_name: name, ...attributes } });
+const byId = (...list) => Object.fromEntries(list.map((s) => [s.entity_id, s]));
+const pair = (x, y) => [lamp(x, { bond_id: "1", bonded_with: [`light.${y}`] }), lamp(y, { bond_id: "1", bonded_with: [`light.${x}`] })];
+const plainly = (x) => JSON.parse(JSON.stringify(x));
+
+test("the lights card shows a bond as one tile and other lights on their own", () => {
+  const { lightGroups } = features();
+  const groups = plainly(lightGroups(byId(...pair("a", "b"), lamp("c"), { entity_id: "light.a", state: "on", attributes: {} })));
+  assert.deepEqual(groups.map((g) => [g.entity, g.name, g.bonded]), [["light.a_companion", "a + b", true], ["light.c_companion", "c", false]]);
+});
+
+test("a bond's tile uses a light that is available, and picked lights keep their order", () => {
+  const { lightGroups } = features();
+  const [a, b] = pair("a", "b");
+  a.state = "unavailable";
+  const states = byId(a, b, lamp("c"));
+  const groups = plainly(lightGroups(states, { entities: ["light.c_companion", "light.a_companion", "light.b"] }));
+  assert.deepEqual(groups.map((g) => [g.entity, g.name]), [["light.c_companion", "c"], ["light.b_companion", "a (unavailable) + b"]]);
+  assert.deepEqual(plainly(lightGroups(states, { area: "x" }, (id) => (id.includes(".c") ? "x" : "y"))).map((g) => g.name), ["c"]);
+});
+
+test("the bond feature does not offer lights left out of bonds, and manages a whole bond", () => {
+  const { CompanionBondFeature } = features();
+  const draw = (states, id, config = {}) => {
+    const f = new CompanionBondFeature(), menus = [], calls = [];
+    f._menu = (label, value, options, onPick) => { menus.push({ label, options: plainly(options), onPick }); return new Node("menu"); };
+    f.setConfig(config);
+    f.context = { entity_id: id };
+    f.hass = { states, callService: async (_, service, data) => calls.push([service, plainly(data)]) };
+    return { menus, calls };
+  };
+  const out = lamp("d", { left_out_of: ["bonds"] });
+  const states = byId(...pair("a", "b"), lamp("c"), out);
+  assert.deepEqual(draw(states, "light.c_companion").menus[0].options.map((o) => o.label), ["Join a + b"]);
+  assert.equal(draw(states, "light.d_companion").menus[0].label, "Left out of bonds");
+  const whole = draw(states, "light.a_companion", { whole_bond: true });
+  assert.deepEqual(whole.menus[1].options.map((o) => o.label), ["Add c", "End the bond"]);
+  whole.menus[1].onPick("end");
+  assert.deepEqual(whole.calls, [["unbond", { entity_id: ["light.a", "light.b"] }]]);
+});

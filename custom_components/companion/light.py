@@ -100,6 +100,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
                     c.lights.drivers[entity_id] = d
                 if old_id in c.lights.hidden:
                     c.lights.hidden[c.lights.hidden.index(old_id)] = entity_id
+                c.lights.renamed_light(old_id, entity_id)
                 if old_id in c.lights.renamed:
                     c.lights.renamed[entity_id] = c.lights.renamed.pop(old_id)
             if (w := c.lights.wrappers.get(entity_id)) is not None:
@@ -280,8 +281,11 @@ class CompanionLight(LightEntity):
 
     @property
     def effect_list(self) -> list[str]:
+        """The Companion effects this light (or, bonded, any light of its bond) can play, and the bulb's own."""
         native = [x for x in self._a.get("effect_list") or [] if x not in NO_EFFECT]
-        return ["None", *self._hub.effect_names(), *[x for x in native if x not in self._hub.effect_names()]]
+        b = self._bond
+        ours = self._hub.effect_names(b.members if b is not None else [self.original])
+        return ["None", *ours, *[x for x in native if x not in self._hub.effect_names()]]
 
     @property
     def effect(self) -> str | None:
@@ -293,13 +297,25 @@ class CompanionLight(LightEntity):
         return e if e not in (None, *NO_EFFECT) else "None"
 
     @property
-    def extra_state_attributes(self) -> dict[str, Any]:
+    def capability_attributes(self) -> dict[str, Any]:
+        """What Home Assistant keeps showing while the light is unavailable: also whose it is, and its bond (a
+        bond's tile must still know a light that is away)."""
         b = self._bond
-        out: dict[str, Any] = {"original": self.original, "bond_keep": self._hub.settings.get("bond_keep", "ask")}
+        out: dict[str, Any] = {**(super().capability_attributes or {}), "original": self.original, "bond_keep": self._hub.settings.get("bond_keep", "ask")}
+        left_out = [what for key, what in (("no_bonds", "bonds"), ("no_effects", "effects")) if self.original in self._hub.settings[key]]
+        if left_out:
+            out["left_out_of"] = left_out
         if b is not None:
             out["bond_id"] = b.id
             out["bonded_with"] = [m for m in b.members if m != self.original]
             out["bond_mode"] = b.d["mode"]
+        return out
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        b = self._bond
+        out: dict[str, Any] = {}
+        if b is not None:
             out["effect_speed"] = b.d["effect_speed"]
             out["effect_direction"] = b.d["effect_direction"]
             out["effect_spread"] = b.d["effect_spread"]
@@ -349,6 +365,8 @@ class CompanionLight(LightEntity):
             now["brightness"] = d.effect_base["brightness"]  # not the flicker it happens to be at
         look = bl.merge(now, change)
         eid = self._hub.effect_id(effect)
+        if eid and not self._hub.plays(self.original, self._hub.effects[eid]):
+            eid = effect = None  # not for this light (a colour effect on a white bulb, say): the rest still applies
         if effect is None and not d.effect and d.resume and not self.is_on and set(change) <= {"on", "brightness"}:
             eid = d.resume  # turned on again: the effect it had comes back
             look = bl.merge({**d.effect_base, "on": True}, change)

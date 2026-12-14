@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.4.0
+
+- **New dashboard card: Companion lights.** Every bond is one tile, with the names of its lights, and every other light has its own. The tiles follow by themselves when lights are bonded or leave. A bond's tile changes how the bond follows, adds or takes out lights, and ends it. If one of its lights is unavailable, the tile uses another. Pick lights or an area, and which controls to show, in the card's editor. The **Companion bond** tile feature still works as before.
+- **Lights left out:** choose lights that bonds ignore, and lights that effects ignore (Lights → Settings). A light left out of bonds can't be bonded, and leaves the bond it is in. A light left out of effects plays none of Companion's effects; in a bond it keeps a steady light while the others play.
+- **Effects only for lights that can play them.** A bulb with only white tones is no longer offered Fireplace or Color loop. Companion works it out from the effect's frames; "Lights that get it" in the effect's page (`lights:` in its file: `auto`, `color`, `white` or `any`) changes it. A bond offers what any of its lights can play, and the others stay steady.
+- Saving an effect that a bond is playing shows the change right away.
+- A light that is unavailable still shows which bond it is in (tiles said "Bond with…" for it).
+- Fixed: "Turn on", the effects and "Brightness and colour…" on a bond's page did nothing if the bond's first light was unavailable.
+
 ## 3.3.0
 
 - **The page is built on ha-panel-kit 0.1.0**, shared with the ESP32 RF integration: building elements, dialogs that Back closes, an address for every page (tabs included) and the reload after an update now come from the kit (`frontend/kit/`, `panel_kit.py`). Nothing changes in how the page looks or works; the tests check the kit copy is an unchanged release.

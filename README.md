@@ -69,13 +69,18 @@ Companion add-on and remove this repository from the add-on store's repositories
   the originals.
 - **Effects** are files you edit in the panel: frames of colour (hue, or a hue step for loops), white or
   brightness, each a value or a random range, with times, played in order or at random, faded or not, at
-  any **speed**. Fireplace, Candle, Breathe and Color loop come as editable examples.
+  any **speed**. Fireplace, Candle, Breathe and Color loop come as editable examples. Each effect is offered
+  only to lights that can play it (worked out from its frames, or as you set); in a bond, the others keep a
+  steady light.
 - **Bonds:** entities of one kind that change together: all at once, as a wave, at random moments, or
   each running its own copy of an effect. Bonds have no names: bond a light with another (in the panel, with
   `companion.bond`, or with the **Companion bond** feature on any light tile card) and they are bonded;
   bond one with a bonded light and it joins (bonds merge); one left alone is no longer bonded. Leaving puts
   a member back as it was. A change made by hand can be applied to all, kept, undone, or make it leave, or
   Companion asks on your phone. Use `companion.bond`, `companion.unbond` and `companion.bond_settings`.
+- **On the dashboard:** the **Companion lights** card shows each bond as one tile and every other light as
+  its own, and follows as bonds change.
+- **Lights left out:** lights that bonds, effects or both ignore (Lights → Settings).
 - **Calibration:** match two lights by eye (colours, pale colours, whites, brightness) and Companion learns
   how to make them look alike. Calibrations chain (A~B and B~C match A and C; the panel suggests calibrating
   them directly). Each bond uses only its members: **ceiling** is as vivid and bright as its best member,
@@ -114,7 +119,7 @@ fixed. Companion shows the compiler error at the top of the panel.
 
 | Path | What |
 |---|---|
-| `custom_components/companion/` | The integration: setup, websocket API (`__init__.py`), files and deploys (`store.py`), NetDaemon via the Supervisor (`supervisor.py`), YAML → model and C# (`generator.py`), kill switches (`switch.py`), lights and bonds (`lights.py` drivers and pacing, `light.py` Companion lights, `bonds.py`, `bond_logic.py`, `effects.py`, `calibration.py`); the tile card feature is `frontend/companion-features.js` |
+| `custom_components/companion/` | The integration: setup, websocket API (`__init__.py`), files and deploys (`store.py`), NetDaemon via the Supervisor (`supervisor.py`), YAML → model and C# (`generator.py`), kill switches (`switch.py`), lights and bonds (`lights.py` drivers and pacing, `light.py` Companion lights, `bonds.py`, `bond_logic.py`, `effects.py`, `calibration.py`); the dashboard card and the tile feature are in `frontend/companion-features.js` |
 | `custom_components/companion/frontend/` | The sidebar panel (`companion-panel.js`), using Home Assistant's own elements |
 | `custom_components/companion/runtime/` | C# runtime: `Companion.Runtime` (triggers, conditions, actions, targets, pools) and `Companion.Tracing` |
 | `tests/generator/` | Python tests for the generator and store, sample automations and pools |

@@ -184,6 +184,14 @@ class BondManager:
         keep: the entity whose mode (its look and effect, or its bond's) the bond takes. Without it and with
         start (where you started bonding from), the setting decides; otherwise the bond's mode stays."""
         entity_ids = list(dict.fromkeys(entity_ids))
+        left_out = [e for e in entity_ids if e in self.hub.settings["no_bonds"]]
+        if left_out:
+            entity_ids = [e for e in entity_ids if e not in left_out]
+            keep, start = (None if e in left_out else e for e in (keep, start))
+            bonded = [self.bond_of(e) for e in entity_ids]
+            if len(entity_ids) < 2 and not any(bonded):
+                names = ", ".join((st.attributes.get("friendly_name") or e) if (st := self.hass.states.get(e)) else e for e in left_out)
+                raise BondError(f"Left out of bonds (Companion → Lights → Settings): {names}.")
         if keep is None and start in entity_ids and len(entity_ids) == 2:
             other = entity_ids[1] if entity_ids[0] == start else entity_ids[0]
             keep = self.keeper(start, other, self.hub.settings.get("bond_keep", "group"))
@@ -252,6 +260,17 @@ class BondManager:
         bond.stop_tasks()
         self.bonds.pop(bond.id, None)
         self.changed(bond, also)
+
+    async def lights_changed(self) -> None:
+        """The lights left out of bonds or effects, or an effect, changed: members left out leave, and effects
+        start again with the members that play them."""
+        for bond in list(self.bonds.values()):
+            out = [e for e in bond.members if e in self.hub.settings["no_bonds"]]
+            if out:
+                await bond.remove(out)
+            elif bond.effect:
+                bond.refresh()
+                self.changed(bond)
 
     def recalibrated(self) -> None:
         """Calibration changed: every bond sends its look again through the new maps."""
@@ -362,6 +381,10 @@ class Bond:
             self._transform_of = key
         return self._transform
 
+    def players(self, effect: dict) -> list[str]:
+        """The members that play an effect; the others keep the bond's look, steady."""
+        return [e for e in self.members if self.hub.plays(e, effect)]
+
     def native_effects(self) -> list[str]:
         out: set[str] = set()
         for e in self.members:
@@ -403,6 +426,8 @@ class Bond:
         """Change the bond's look. source: the member it came from (already looks like it)."""
         change = dict(change)
         effect = change.pop("effect", MISSING)
+        if effect is not MISSING and (eid := self.hub.effect_id(effect)) and not self.players(self.hub.effects[eid]):
+            effect = MISSING  # no member can play it: the rest of the change still applies
         old, new, native = self.effect, self.effect, None
         color_given = bool(fx.color_of(change))
         if effect is not MISSING:
@@ -464,16 +489,17 @@ class Bond:
     def _start_effect(self, fade: float = 0.0) -> None:
         """Independent: every member runs its own copy (spread/inverted as configured); otherwise one series spread in the bond's mode."""
         effect = self.hub.effects.get(self.effect)
-        if effect is None:
+        players = self.players(effect) if effect else []
+        if not players:
             self.effect = None
+            self._spread(self.look, list(self.members), fade or None)
             return
         speed = self.d["effect_speed"]
         base_dir = -1 if self.d["effect_direction"] == "reverse" else 1
         if self.d["mode"] == "independent":
-            members = list(self.members)
-            n = len(members)
+            n = len(players)
             spread = self.d["effect_spread"] and n > 1
-            for i, e in enumerate(members):
+            for i, e in enumerate(players):
                 direction = -base_dir if (self.d["effect_direction"] == "alternate" and i % 2 == 1) else base_dir
                 hue_offset = (360.0 * i / n) if (spread and fx.loops_hue(effect)) else 0.0
                 frame_offset = i if spread else 0
@@ -483,7 +509,10 @@ class Bond:
         else:
             # Background tasks: an effect plays forever, so Home Assistant's start-up must not wait for it.
             self._fx.append(self.hass.async_create_background_task(
-                self._play(effect, None, fade=fade, speed=speed, direction=base_dir), f"companion bond effect {self.id}"))
+                self._play(effect, None, fade=fade, speed=speed, direction=base_dir, mode=self.d["mode"]), f"companion bond effect {self.id}"))
+        for e in self.members:
+            if e not in players:
+                self._send(e, self.look, fade or None)
 
     async def _play(
         self,
@@ -495,17 +524,24 @@ class Bond:
         direction: int = 1,
         hue_offset: float = 0.0,
         frame_offset: int = 0,
+        mode: str = "mirror",
     ) -> None:
         player = fx.Player(effect, self.look, seed=seed, fade=fade, speed=speed, direction=direction, hue_offset=hue_offset, frame_offset=frame_offset)
-        if not only or only == self.members[:1]:
+        if not only or only == self.players(effect)[:1]:
             self._player = player  # its colour is remembered when the bond leaves this effect
+        playing = set(only or self.players(effect))
         next_at = time.monotonic()
         while True:
+            targets = [e for e in only or self.members if self.hub.plays(e, effect)]
+            for e in playing - set(targets):
+                if e in self.members:
+                    self._send(e, self.look)  # only now known not to play it (it was still starting up)
+            playing = set(targets)
+            if only and not targets:
+                return
             look, t, transition = player.next()
             t = max(t, self.hub.pace)
             tr = round(min(transition * 1.05, t + 0.15), 2) if transition else None
-            targets = only or list(self.members)
-            mode = "mirror" if only else self.d["mode"]
             for delay, e in zip(bl.delays(mode, len(targets), min(self.d["delay"], t * 2)), targets):
                 if delay <= 0:
                     self._send(e, look, tr)
@@ -695,6 +731,7 @@ class Bond:
         return {
             "id": self.id, "kind": self.kind, "name": self.name, "settings": self.d, "members": list(self.members),
             "look": self.look, "effect": effect["name"] if effect else None,
+            "steady": [m for m in self.members if effect and not self.hub.plays(m, effect)],
             "calibrated": {m: t.calibrated(m) for m in self.members} if t.method != "none" and len(t.to_m) > 1 else {},
             "suggest": [list(p) for p in t.suggestions(self.hub.calibration)],
             "questions": [{k: v for k, v in q.items() if k != "timer"} for q in self.m.questions.values() if q["bond"] == self.id],

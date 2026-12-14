@@ -14,6 +14,9 @@ when "smooth" is on. "speed" makes the whole effect faster (2) or slower (0.5).
       - {hue: [12, 30], saturation: 100, brightness: [30, 100], time: [0.6, 1.6]}
 
 A frame without hue or white keeps the light's own colour, so "Breathe" works on any colour.
+
+"lights" says which lights get the effect: auto (the ones that can do what its frames ask for), color, white
+(white tones; colour lights can do them too) or any.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ except ImportError:  # tests import this file on its own
     from generator import ID, slug
 
 ORDERS = ("random", "sequence")
+LIGHTS = ("auto", "color", "white", "any")
 FRAME_KEYS = ("hue", "hue_step", "saturation", "brightness", "kelvin", "time")
 MIN_FRAME = 0.3  # seconds; the light driver may stretch frames further (see lights.py)
 FADE = 1.0  # seconds: changing from one mode (effect, or none) to another fades at least this long
@@ -48,6 +52,28 @@ def uses_base_color(effect: dict) -> bool:
 
 def loops_hue(effect: dict) -> bool:
     return any("hue_step" in f for f in effect.get("frames") or [])
+
+
+def needs(effect: dict) -> set[str]:
+    """What a light must be able to do to play it: "color", "white" (tones), "dim"; nothing for "any"."""
+    lights = effect.get("lights") or "auto"
+    if lights == "any":
+        return set()
+    if lights in ("color", "white"):
+        return {lights}
+    frames = effect.get("frames") or []
+    out = {"dim"}  # a light that is only on or off can't show any effect
+    if any("hue" in f or "hue_step" in f for f in frames):
+        out.add("color")
+    if any("kelvin" in f for f in frames):
+        out.add("white")
+    return out
+
+
+def fits(effect: dict, caps: dict) -> bool:
+    """Whether a light with these capabilities (bond_logic.capabilities) can play it."""
+    can = {"dim": caps.get("dim"), "color": caps.get("color"), "white": caps.get("temp") or caps.get("color")}
+    return all(can[n] for n in needs(effect))
 
 BUILT_IN = [
     {"id": "fireplace", "name": "Fireplace", "speed": 1.0, "order": "random", "smooth": True,
@@ -82,7 +108,8 @@ def normalize_effect(d: dict) -> dict:
     out = {"id": str(d.get("id") or slug(name)), "name": name,
            "speed": max(0.1, min(10.0, float(d.get("speed") or 1.0))),
            "order": d.get("order") if d.get("order") in ORDERS else "random",
-           "smooth": bool(d.get("smooth", True)), "frames": []}
+           "smooth": bool(d.get("smooth", True)),
+           "lights": d.get("lights") if d.get("lights") in LIGHTS else "auto", "frames": []}
     for f in d.get("frames") or []:
         if not isinstance(f, dict):
             continue

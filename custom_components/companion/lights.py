@@ -34,6 +34,8 @@ DEFAULT_SETTINGS = {
     "pace": 0.5, "hide_originals": False, "original_suffix": "(base)",
     # Bonding: whose mode a bond keeps (ask, the newest member's, or the group's) and what new bonds start with.
     "bond_keep": "ask", "bond_mode": "mirror", "bond_calibration": "ceiling", "bond_manual": "apply",
+    # Lights bonds leave alone, and lights that play no Companion effects (alone or in a bond).
+    "no_bonds": [], "no_effects": [],
 }
 CHOICES = {"bond_keep": ("ask", "newest", "group"), "bond_mode": bl.MODES, "bond_calibration": cal.METHODS, "bond_manual": bl.MANUAL}
 
@@ -167,7 +169,7 @@ class Driver:
         """Play an effect around base. Without a colour of its own (color_given), the effect gets the colour
         it had the last time it played."""
         effect = self.hub.effects.get(effect_id)
-        if effect is None:
+        if effect is None or not self.hub.plays(self.entity_id, effect):
             return False
         changing = effect_id != self.effect
         self._remember_mode()
@@ -398,6 +400,7 @@ class LightHub:
         if original_id and original_id != d["id"]:
             self.effects.pop(original_id, None)
         self.effects[d["id"]] = d
+        self.stop_unplayable()
         self.changed()
         return [], d
 
@@ -418,8 +421,33 @@ class LightHub:
                 return e["id"]
         return None
 
-    def effect_names(self) -> list[str]:
-        return [e["name"] for e in sorted(self.effects.values(), key=lambda e: e["name"].lower())]
+    def plays(self, entity_id: str, effect: dict) -> bool:
+        """Whether a light takes part in an effect: it can do what the effect asks for, and it is not left out."""
+        if entity_id in self.settings["no_effects"]:
+            return False
+        st = self.hass.states.get(entity_id)
+        if st is None or not st.attributes.get("supported_color_modes"):
+            return True  # not known (yet): don't take its effect away
+        return fx.fits(effect, bl.capabilities("light", st.attributes))
+
+    def effect_names(self, entity_ids: list[str] | None = None) -> list[str]:
+        """Every effect's name, or only the ones at least one of these lights can play."""
+        return [e["name"] for e in sorted(self.effects.values(), key=lambda e: e["name"].lower())
+                if entity_ids is None or any(self.plays(x, e) for x in entity_ids)]
+
+    def stop_unplayable(self) -> None:
+        """An effect or the lights left out changed: lights that don't play theirs any more go back to their colour."""
+        for entity_id, d in list(self.drivers.items()):
+            if d.effect and d.effect in self.effects and not self.plays(entity_id, self.effects[d.effect]):
+                d.end_effect({})
+                d.resume = None
+            elif d.resume and d.resume in self.effects and not self.plays(entity_id, self.effects[d.resume]):
+                d.resume = None
+
+    def renamed_light(self, old: str, new: str) -> None:
+        """A light's entity id changed: it stays left out."""
+        for key in ("no_bonds", "no_effects"):
+            self.settings[key] = [new if e == old else e for e in self.settings[key]]
 
     # ---- calibration
 
@@ -461,6 +489,10 @@ class LightHub:
         for key, allowed in CHOICES.items():
             if change.get(key) in allowed:
                 self.settings[key] = change[key]
+        for key in ("no_bonds", "no_effects"):
+            if isinstance(change.get(key), list):
+                self.settings[key] = sorted({str(e) for e in change[key] if e})
+        self.stop_unplayable()
         self.changed()
 
     def set_light_effect_settings(self, entity_id: str, speed: float | None = None, direction: str | None = None) -> None:

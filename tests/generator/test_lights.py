@@ -68,6 +68,20 @@ class EffectTests(unittest.TestCase):
         self.assertFalse(fx.uses_base_color(self.built_in("fireplace")))
         self.assertEqual({"on": True, "brightness": 9, "color_temp_kelvin": 3000}, fx.with_color({"on": True, "brightness": 9, "hs_color": [1, 2]}, {"color_temp_kelvin": 3000}))
 
+    def test_effects_are_for_the_lights_that_can_play_them(self):
+        color, white = {"dim": True, "color": True, "temp": False}, {"dim": True, "color": False, "temp": True}
+        plain, switch = {"dim": True, "color": False, "temp": False}, {"dim": False, "color": False, "temp": False}
+        who = {eid: [fx.fits(self.built_in(eid), c) for c in (color, white, plain, switch)] for eid in ("fireplace", "colorloop", "candle", "breathe")}
+        self.assertEqual({"fireplace": [True, False, False, False], "colorloop": [True, False, False, False],
+                          "candle": [True, True, False, False], "breathe": [True, True, True, False]}, who)
+
+    def test_which_lights_get_an_effect_can_be_set_and_is_kept(self):
+        e = fx.normalize_effect({**self.built_in("breathe"), "lights": "color"})
+        self.assertEqual("color", e["lights"])
+        self.assertFalse(fx.fits(e, {"dim": True, "temp": True}))
+        self.assertTrue(fx.fits({**self.built_in("fireplace"), "lights": "any"}, {"dim": True}))
+        self.assertEqual("auto", fx.normalize_effect({"name": "X", "lights": "nonsense"})["lights"])
+
     def test_validation(self):
         bad = fx.normalize_effect({"name": "X", "frames": [{"hue": 10, "kelvin": 3000}]})
         self.assertIn("Frame 1: a frame is a colour (hue) or a white (kelvin), not both.", fx.validate_effect(bad))

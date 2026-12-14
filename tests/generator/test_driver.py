@@ -63,7 +63,7 @@ class FakeHass:
 class DriverTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.hass = FakeHass()
-        self.hub = types.SimpleNamespace(hass=self.hass, pace=0.01, frame_shown=lambda e: None, effects={}, changed=lambda: None)
+        self.hub = types.SimpleNamespace(hass=self.hass, pace=0.01, frame_shown=lambda e: None, effects={}, changed=lambda: None, plays=lambda e, fx: True)
         self.driver = lights.Driver(self.hub, "light.lamp")
         for patch in (mock.patch.object(lights, "STUCK_SECONDS", 0.05, create=True), mock.patch.object(lights.fx, "MIN_FRAME", 0.01)):
             patch.start()
