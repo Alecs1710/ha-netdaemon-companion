@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.5.1
+
+- **An effect on a light of its own no longer stops by itself.** When a bulb stalled for a few seconds and then sent a burst of late reports, Companion took them for a change by hand: the effect stopped and was forgotten, so it did not come back the next time the light was turned on. Now only a person's change (app, dashboard, voice, an automation acting for a user) ends it, as in bonds since 3.2.4. Turning the light off still pauses the effect until it is turned on again.
+
 ## 3.5.0
 
 - **Removed lights are archived, not forgotten.** When a light is removed from Home Assistant, Companion keeps what it knew: its bond, calibration, effect speed and direction, its colours per effect and whether it was left out of bonds or effects. It no longer shows anywhere else.

@@ -123,5 +123,35 @@ class DriverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, len(log.records))
 
 
+class ReportTests(unittest.TestCase):
+    """While an effect plays on a light alone, only a person's change ends it."""
+
+    def setUp(self):
+        hub = types.SimpleNamespace(hass=FakeHass(), effects={})
+        self.driver = lights.Driver(hub, "light.lamp")
+        self.driver.effect = "loop"
+        self.stops = []
+        self.driver.stop_effect = lambda remember=False, keep_resume=False: self.stops.append(remember)
+        self.hub = types.SimpleNamespace(wrappers={}, ensure_wrapper=None, drivers={"light.lamp": self.driver}, is_bonded=lambda e: False)
+
+    def report(self, state="on", user_id=None):
+        context = lights.Context()
+        context.user_id = user_id
+        new = types.SimpleNamespace(state=state, context=context, attributes={"supported_color_modes": ["hs"], "brightness": 40, "hs_color": (200, 100)})
+        lights.LightHub._on_state(self.hub, types.SimpleNamespace(data={"entity_id": "light.lamp", "new_state": new, "old_state": None}))
+
+    def test_a_late_report_after_a_stall_keeps_the_effect(self):
+        self.report()
+        self.assertEqual([], self.stops)
+
+    def test_a_person_taking_over_ends_it(self):
+        self.report(user_id="someone")
+        self.assertEqual([False], self.stops)
+
+    def test_turned_off_it_is_remembered_for_next_time(self):
+        self.report(state="off")
+        self.assertEqual([True], self.stops)
+
+
 if __name__ == "__main__":
     unittest.main()

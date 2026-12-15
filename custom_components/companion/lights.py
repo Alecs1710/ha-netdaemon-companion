@@ -441,11 +441,13 @@ class LightHub:
                 d._last_sent = None
         if d.effect:
             # Turned off by hand: the effect stops and comes back when the light is turned on again.
-            # Taken over by hand (another colour, say): the effect stops.
+            # Taken over by a person (another colour, say): the effect stops. Anything else (a late report after the
+            # light stalled for a while, which some bulbs send in a burst) is put right by the next frame.
             actual = bl.look_of(new.state, dict(new.attributes), entity_id.split(".")[0])
+            by_person = new.context is not None and new.context.user_id is not None
             if new.state == "off" and not ours:
                 d.stop_effect(remember=True)
-            elif not d.is_echo(new.context, actual) and new.state != "unavailable":
+            elif by_person and not d.is_echo(new.context, actual) and new.state != "unavailable":
                 d.stop_effect()
         elif d.resume and new.state == "on" and old is not None and old.state == "off" and not ours and not self.is_bonded(entity_id):
             d.start_effect(d.resume, {**d.effect_base, "on": True})  # turned on with a switch, the app...
